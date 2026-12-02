@@ -5,11 +5,12 @@ import TradeGallery from '../../components/TradeGallery.vue'
 describe('TradeGallery', () => {
   const mockTrades = [
     { 
-      'ID': '1', 
-      'Pair': 'BTC/USD', 
-      'Before Picture': ['https://img1.com'], 
-      'After Picture': ['https://img2.com'],
-      'PnL': '100'
+      id: '1', 
+      pair: 'BTC/USD', 
+      beforePictures: ['https://img1.com'], 
+      afterPictures: ['https://img2.com'],
+      pnl: 100,
+      tags: { Strategies: ['Breakout'] }
     }
   ]
 

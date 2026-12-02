@@ -12,9 +12,9 @@ describe('PairGallery', () => {
             pair: 'BTC/USD', 
             pnl: 100, 
             date: '2024-01-01',
-            beforeImage: 'before.jpg',
-            afterImage: 'after.jpg',
-            strategies: ['Breakout']
+            beforePictures: ['before.jpg'],
+            afterPictures: ['after.jpg'],
+            tags: { Strategies: ['Breakout'] }
           }
         ]
       }

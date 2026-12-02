@@ -26,7 +26,6 @@ const {
   calculateAverageHoldingTime,
   calculateBehavioralStats,
   fetchRiskData,
-  getVal,
   parseNumber,
   isClosed
 } = useAnalytics()
@@ -87,10 +86,7 @@ const metrics = computed(() => {
   // Calculate Total Net PnL and Closed trades properly using exported helpers
   const closedTrades = props.trades.filter(isClosed)
   
-  const totalPnL = closedTrades.reduce((sum, t) => {
-    const pnlVal = getVal(t, 'pnl') || 0
-    return sum + parseNumber(pnlVal)
-  }, 0)
+  const totalPnL = closedTrades.reduce((sum, t) => sum + parseNumber(t.pnl), 0)
 
   return {
     profitFactor,

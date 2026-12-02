@@ -25,7 +25,7 @@ vi.mock('lucide-vue-next', () => ({
 }))
 
 // Mock useFetch
-const mockTradesData = ref([{ ID: '1', Pair: 'BTC/USD', Status: 'Open' }, { ID: '2', Pair: 'ETH/USD', Status: 'Closed' }])
+const mockTradesData = ref([{ id: '1', pair: 'BTC/USD', status: 'Open' }, { id: '2', pair: 'ETH/USD', status: 'Closed' }])
 const mockRefresh = vi.fn()
 
 vi.stubGlobal('useFetch', vi.fn().mockImplementation((url) => {
@@ -125,7 +125,7 @@ const mountSuspense = () => {
 describe('Index Page - Deletion Logic', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockTradesData.value = [{ ID: '1', Pair: 'BTC/USD', Status: 'Open' }, { ID: '2', Pair: 'ETH/USD', Status: 'Closed' }]
+    mockTradesData.value = [{ id: '1', pair: 'BTC/USD', status: 'Open' }, { id: '2', pair: 'ETH/USD', status: 'Closed' }]
   })
 
   it('shows delete modal when TradeList emits delete', async () => {
@@ -157,6 +157,6 @@ describe('Index Page - Deletion Logic', () => {
     await nextTick()
     // Should remove from local trades
     expect(mockTradesData.value.length).toBe(1)
-    expect(mockTradesData.value[0].ID).toBe('2')
+    expect(mockTradesData.value[0].id).toBe('2')
   })
 })

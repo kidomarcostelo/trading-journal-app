@@ -88,9 +88,9 @@ const mountSuspense = () => {
 describe('Dashboard Contextual Analytics', () => {
   beforeEach(() => {
     mockTradesData.value = [
-      { id: '1', Pair: 'BTC/USD', Status: 'Closed', pnl: 100 }, // Win
-      { id: '2', Pair: 'ETH/USD', Status: 'Closed', pnl: -100 }, // Loss
-      { id: '3', Pair: 'BTC/USD', Status: 'Closed', pnl: 100 }  // Win
+      { id: '1', pair: 'BTC/USD', status: 'Closed', pnl: 100 }, // Win
+      { id: '2', pair: 'ETH/USD', status: 'Closed', pnl: -100 }, // Loss
+      { id: '3', pair: 'BTC/USD', status: 'Closed', pnl: 100 }  // Win
     ]
   })
 

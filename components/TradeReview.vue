@@ -4,102 +4,72 @@ import TradeScreenshots from './TradeScreenshots.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import Combobox from './Combobox.vue'
 import { FileText } from 'lucide-vue-next'
-import type { ChipCategory, Trade } from '~/types'
+import type { ChipCategory, Trade, TradePatch } from '~/types'
 
 const props = defineProps<{
-  trade: any
+  trade: Partial<Trade>
   config: ChipCategory[]
 }>()
 
 const emit = defineEmits<{
-  (e: 'update', data: any): void
+  (e: 'update', data: TradePatch): void
 }>()
 
-// Local form state
-const form = ref({ ...props.trade })
-
-const currentTradeId = computed(() => props.trade?.ID || props.trade?.id)
-
-watch(currentTradeId, (newId) => {
-  if (newId) {
-    form.value = { ...props.trade }
-  }
-}, { immediate: true })
+const form = ref<Partial<Trade>>({ ...props.trade })
 
 watch(() => props.trade, (newVal) => {
   form.value = { ...newVal }
-}, { deep: true })
+}, { immediate: true, deep: true })
 
-const updateField = (key: string, value: any) => {
-  form.value[key] = value
-  emit('update', { [key]: value })
+const updateField = <K extends keyof TradePatch>(key: K, value: TradePatch[K]) => {
+  Object.assign(form.value, { [key]: value })
+  emit('update', { [key]: value } as TradePatch)
 }
 
-// Helper to find actual config category by name (or variation)
 const findCategory = (candidates: string[]) => {
-  return props.config.find(c => 
+  return props.config.find(c =>
     candidates.some(cand => c.id.toLowerCase() === cand.toLowerCase())
   )
 }
 
-// --- Mental Game Logic ---
-// 1. Category Selection (A, B, C Game)
-const mentalCategoryConfig = computed(() => findCategory(['Mental Game Category', 'Game']))
-const mentalCategoryKey = 'Mental Game Category'
+const mentalCategoryConfig = computed(() => findCategory(['Mental Game Category', 'Mental Category', 'Game']))
 
-// 2. Dynamic Sub-Options based on selection
 const mentalGameOptions = computed(() => {
-  const selectedCat = form.value[mentalCategoryKey]
+  const selectedCat = form.value.mentalCategory
   if (!selectedCat) return []
 
-  // Map selection 'C Game' -> 'Mental C-Game' column
-  let lookup = ''
   const val = String(selectedCat).toUpperCase()
+  let lookup = ''
   if (val.includes('C')) lookup = 'Mental C-Game'
   else if (val.includes('B')) lookup = 'Mental B-Game'
   else if (val.includes('A')) lookup = 'Mental A-Game'
-  
-  if (!lookup) return []
 
+  if (!lookup) return []
   const cat = findCategory([lookup])
   return cat ? cat.values : []
 })
-const mentalGameKey = 'Mental Game'
 
-// --- Tactical Skill Logic ---
-// 1. Category Selection
-// The user wants a SEPARATE A/B/C category for Tactical. 
-// If it doesn't exist in config, we'll reuse the 'Game' values but store in a separate key.
 const tacticalCategoryConfig = computed(() => findCategory(['Tactical Skill Category', 'Tactical Category', 'Game']))
-const tacticalCategoryKey = 'Tactical Skill Category' // Explicit separate key
 
-// 2. Dynamic Sub-Options
 const tacticalSkillOptions = computed(() => {
-  const selectedCat = form.value[tacticalCategoryKey]
+  const selectedCat = form.value.tacticalCategory
   if (!selectedCat) return []
 
-  let lookup = ''
   const val = String(selectedCat).toUpperCase()
+  let lookup = ''
   if (val.includes('C')) lookup = 'Tactical C-Game'
   else if (val.includes('B')) lookup = 'Tactical B-Game'
   else if (val.includes('A')) lookup = 'Tactical A-Game'
-  
-  if (!lookup) return []
 
-  // Try finding the exact match first, then fallbacks
+  if (!lookup) return []
   const cat = findCategory([lookup, lookup.replace('Game', 'Skill')])
   return cat ? cat.values : []
 })
-const tacticalSkillKey = 'Tactical Skill'
-const reviewJournalKey = 'Review Journal'
 
-const handleScreenshotsUpdate = (data: any) => {
-  // Merge into local form
+const handleScreenshotsUpdate = (data: TradePatch) => {
   Object.assign(form.value, data)
-  // Forward the partial update to parent
   emit('update', data)
 }
-
 </script>
 
 <template>
@@ -110,17 +80,17 @@ const handleScreenshotsUpdate = (data: any) => {
         <!-- Mental Game -->
         <div class="space-y-4">
           <h3 class="text-[10px] font-bold text-terminal-highlight uppercase tracking-widest border-b border-terminal-gray/30 pb-2 mb-4">Mental Game</h3>
-          
+
           <div v-if="mentalCategoryConfig">
             <label class="block text-[10px] font-bold text-terminal-text/50 uppercase mb-2">Category (A/B/C)</label>
             <div class="flex flex-wrap gap-2">
-              <button 
-                v-for="opt in mentalCategoryConfig.values" 
+              <button
+                v-for="opt in mentalCategoryConfig.values"
                 :key="opt"
-                @click="updateField(mentalCategoryKey, opt)"
+                @click="updateField('mentalCategory', opt)"
                 class="px-3 py-1.5 rounded-md text-xs font-medium border transition-all"
-                :class="form[mentalCategoryKey] === opt 
-                  ? 'bg-violet-500/20 border-violet-500 text-violet-300' 
+                :class="form.mentalCategory === opt
+                  ? 'bg-violet-500/20 border-violet-500 text-violet-300'
                   : 'bg-terminal-black border-terminal-gray text-terminal-text hover:border-terminal-text/40'"
               >
                 {{ opt }}
@@ -132,8 +102,8 @@ const handleScreenshotsUpdate = (data: any) => {
             <Combobox
               label="Specific Mental Leak/Strength"
               :options="mentalGameOptions"
-              :modelValue="form[mentalGameKey]"
-              @update:modelValue="(val) => updateField(mentalGameKey, val)"
+              :modelValue="form.mentalGame || []"
+              @update:modelValue="(val) => updateField('mentalGame', Array.isArray(val) ? val : [])"
               :multiple="true"
             />
           </div>
@@ -142,17 +112,17 @@ const handleScreenshotsUpdate = (data: any) => {
         <!-- Tactical Skill -->
         <div class="space-y-4">
           <h3 class="text-[10px] font-bold text-terminal-highlight uppercase tracking-widest border-b border-terminal-gray/30 pb-2 mb-4">Tactical Skill</h3>
-          
+
           <div v-if="tacticalCategoryConfig">
             <label class="block text-[10px] font-bold text-terminal-text/50 uppercase mb-2">Category (A/B/C)</label>
             <div class="flex flex-wrap gap-2">
-              <button 
-                v-for="opt in tacticalCategoryConfig.values" 
+              <button
+                v-for="opt in tacticalCategoryConfig.values"
                 :key="opt"
-                @click="updateField(tacticalCategoryKey, opt)"
+                @click="updateField('tacticalCategory', opt)"
                 class="px-3 py-1.5 rounded-md text-xs font-medium border transition-all"
-                :class="form[tacticalCategoryKey] === opt 
-                  ? 'bg-blue-500/20 border-blue-500 text-blue-300' 
+                :class="form.tacticalCategory === opt
+                  ? 'bg-blue-500/20 border-blue-500 text-blue-300'
                   : 'bg-terminal-black border-terminal-gray text-terminal-text hover:border-terminal-text/40'"
               >
                 {{ opt }}
@@ -164,8 +134,8 @@ const handleScreenshotsUpdate = (data: any) => {
             <Combobox
               label="Specific Tactical Leak/Strength"
               :options="tacticalSkillOptions"
-              :modelValue="form[tacticalSkillKey]"
-              @update:modelValue="(val) => updateField(tacticalSkillKey, val)"
+              :modelValue="form.tacticalSkill || []"
+              @update:modelValue="(val) => updateField('tacticalSkill', Array.isArray(val) ? val : [])"
               :multiple="true"
             />
           </div>
@@ -174,9 +144,9 @@ const handleScreenshotsUpdate = (data: any) => {
     </CollapsibleSection>
 
     <!-- Reused Screenshot/Journal Component -->
-    <TradeScreenshots 
-      :trade="form" 
-      @update="handleScreenshotsUpdate" 
+    <TradeScreenshots
+      :trade="form"
+      @update="handleScreenshotsUpdate"
     />
 
     <!-- Review Journal (Full Width) -->
@@ -186,8 +156,8 @@ const handleScreenshotsUpdate = (data: any) => {
         <span class="text-[10px] uppercase font-bold tracking-widest">Review Journal</span>
       </div>
       <textarea
-        :value="form[reviewJournalKey]"
-        @input="updateField(reviewJournalKey, ($event.target as HTMLTextAreaElement).value)"
+        :value="form.reviewJournal || ''"
+        @input="updateField('reviewJournal', ($event.target as HTMLTextAreaElement).value)"
         rows="8"
         class="w-full bg-transparent border-none outline-none text-sm text-terminal-text placeholder-terminal-text/20 resize-y font-sans leading-relaxed transition-all"
         placeholder="Final reflections, takeaways, or post-mortem analysis..."

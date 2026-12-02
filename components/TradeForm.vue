@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch } from 'vue'
-import type { ChipCategory } from '~/types'
-import { Save, Loader2, Image as ImageIcon } from 'lucide-vue-next'
+import type { ChipCategory, NewTradeInput } from '~/types'
+import { Loader2, Image as ImageIcon } from 'lucide-vue-next'
 import { useSettings } from '~/composables/useSettings'
 
 const props = defineProps<{
@@ -12,50 +12,45 @@ const emit = defineEmits(['success'])
 
 const { settings } = useSettings()
 
-// Initialize tags based on categories
 const categories = computed(() => props.config || [])
 
 const statusOptions = computed(() => {
-  const cat = categories.value?.find(c => ['status', 'Status'].includes(c.id))
-  let options = cat ? [...cat.values] : ['Open', 'Closed', 'Cancelled', 'Missed']
-  
-  // Safeguard current value
-  if (form.Status && !options.includes(form.Status)) {
-    options.push(form.Status)
+  const cat = categories.value?.find(c => c.id.toLowerCase() === 'status')
+  const options = cat ? [...cat.values] : ['Open', 'Closed', 'Cancelled', 'Missed']
+  if (form.status && !options.includes(form.status)) {
+    options.push(form.status)
   }
   return options
 })
 
-const actionOptions = computed(() => {
-  const actionCat = categories.value?.find(c => ['action', 'Action'].includes(c.id))
-  return actionCat ? actionCat.values : ['Long', 'Short']
+const directionOptions = computed(() => {
+  const dirCat = categories.value?.find(c => ['direction', 'action'].includes(c.id.toLowerCase()))
+  return dirCat ? dirCat.values : ['Long', 'Short']
 })
 
 const marketOptions = computed(() => {
-  const marketCat = categories.value?.find(c => ['market', 'Market'].includes(c.id))
+  const marketCat = categories.value?.find(c => c.id.toLowerCase() === 'market')
   return marketCat ? marketCat.values : ['Forex', 'Crypto', 'Indices', 'Stocks', 'Commodities']
 })
 
 const initialForm = {
-  Pair: '',
-  Action: 'Long',
-  Market: '',
-  Status: 'Open',
-  Risk: '',
-  PNL: '',
-  MAE: '',
-  MFE: '',
-  'Before Picture': '',
-  'Before Journal': ''
+  pair: '',
+  direction: 'Long',
+  market: '',
+  status: 'Open',
+  risk: '',
+  pnl: '',
+  mae: '',
+  mfe: '',
+  beforePictureUrl: '',
+  beforeJournal: '',
 }
 
-const form = reactive<any>({ ...initialForm })
+const form = reactive({ ...initialForm })
 const tags = reactive<Record<string, string[]>>({})
 
-// Specific Chip Categories to show in the form
 const visibleCategories = computed(() => settings.value?.visibleTradeFormChips || ['Strategies', 'Price Action'])
 
-// Initialize tags based on categories
 watch(() => props.config, (newVal) => {
   if (newVal) {
     newVal.forEach(cat => {
@@ -66,14 +61,12 @@ watch(() => props.config, (newVal) => {
   }
 }, { immediate: true })
 
-// Special handling for "Pair" category
 const pairCategory = computed(() => {
-  return categories.value?.find(c => ['Pairs', 'pairs'].includes(c.id.toLowerCase()))
+  return categories.value?.find(c => ['pairs', 'pair'].includes(c.id.toLowerCase()))
 })
 
-// Filter for requested strategy/psych chips
 const filteredCategories = computed(() => {
-  return categories.value?.filter(cat => 
+  return categories.value?.filter(cat =>
     visibleCategories.value.some(allowed => cat.id.toLowerCase() === allowed.toLowerCase())
   ) || []
 })
@@ -89,32 +82,51 @@ const getCategoryColor = (catId: string) => {
 const isSubmitting = ref(false)
 const message = ref({ text: '', type: '' })
 
+const toNumberOrUndefined = (val: string | number) => {
+  if (val === '' || val === null || val === undefined) return undefined
+  const num = Number(val)
+  return isNaN(num) ? undefined : num
+}
+
 const submitTrade = async () => {
   isSubmitting.value = true
   message.value = { text: '', type: '' }
 
   try {
-    // Merge tags into the main form data
-    const payload = { ...form }
+    const selectedTags: Record<string, string[]> = {}
     Object.keys(tags).forEach(catId => {
-      // Don't include the special Pair category from the tags object if it was there
       if (pairCategory.value && catId === pairCategory.value.id) return
-      
       if (tags[catId].length > 0) {
-        payload[catId] = tags[catId]
+        selectedTags[catId] = tags[catId]
       }
     })
 
+    const payload: NewTradeInput = {
+      pair: form.pair,
+      direction: form.direction,
+      market: form.market || undefined,
+      status: form.status,
+      risk: toNumberOrUndefined(form.risk),
+      pnl: toNumberOrUndefined(form.pnl),
+      mae: toNumberOrUndefined(form.mae),
+      mfe: toNumberOrUndefined(form.mfe),
+      beforePictures: form.beforePictureUrl.trim() ? [form.beforePictureUrl.trim()] : [],
+      beforeJournal: form.beforeJournal || undefined,
+      tags: selectedTags,
+    }
+
     const { data, error } = await useFetch('/api/trades', {
       method: 'POST',
-      body: payload
+      body: payload,
     })
 
     if (error.value) throw new Error(error.value.message || 'Failed to save trade')
 
     message.value = { text: 'Trade logged successfully!', type: 'success' }
     Object.assign(form, initialForm)
-    Object.keys(tags).forEach(catId => tags[catId] = [])
+    Object.keys(tags).forEach(catId => {
+      tags[catId] = []
+    })
     emit('success', data.value)
   } catch (err: any) {
     message.value = { text: err.message, type: 'error' }
@@ -131,16 +143,16 @@ const submitTrade = async () => {
         <!-- Left: Inputs (40%) -->
         <div class="w-full md:w-[40%] p-8 space-y-6 border-r border-terminal-gray overflow-y-auto">
           <div v-if="pairCategory">
-             <Combobox
-               :label="pairCategory.id"
-               :options="pairCategory.values"
-               v-model="form.Pair"
-             />
+            <Combobox
+              :label="pairCategory.id"
+              :options="pairCategory.values"
+              v-model="form.pair"
+            />
           </div>
           <div v-else>
             <label class="block text-xs font-medium text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider">Pair</label>
             <input
-              v-model="form.Pair"
+              v-model="form.pair"
               name="Pair"
               required
               class="w-full bg-terminal-black/50 border border-terminal-gray rounded-lg focus:border-terminal-accent focus:ring-1 focus:ring-terminal-accent/20 text-terminal-highlight px-3 py-2 outline-none font-mono text-sm placeholder-terminal-text/30"
@@ -148,24 +160,24 @@ const submitTrade = async () => {
             />
           </div>
 
-          <!-- Action, Market, Status -->
+          <!-- Direction, Market, Status -->
           <div class="grid grid-cols-3 gap-4">
             <div>
-              <label class="block text-[10px] font-bold text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider">Action</label>
-              <select v-model="form.Action" class="w-full appearance-none bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-xs text-terminal-text hover:border-terminal-gray/50 focus:border-terminal-accent focus:outline-none transition-colors cursor-pointer">
-                <option v-for="option in actionOptions" :key="option" :value="option">{{ option }}</option>
+              <label class="block text-[10px] font-bold text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider">Direction</label>
+              <select v-model="form.direction" class="w-full appearance-none bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-xs text-terminal-text hover:border-terminal-gray/50 focus:border-terminal-accent focus:outline-none transition-colors cursor-pointer">
+                <option v-for="option in directionOptions" :key="option" :value="option">{{ option }}</option>
               </select>
             </div>
             <div>
               <label class="block text-[10px] font-bold text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider">Market</label>
-              <select v-model="form.Market" class="w-full appearance-none bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-xs text-terminal-text hover:border-terminal-gray/50 focus:border-terminal-accent focus:outline-none transition-colors cursor-pointer">
+              <select v-model="form.market" class="w-full appearance-none bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-xs text-terminal-text hover:border-terminal-gray/50 focus:border-terminal-accent focus:outline-none transition-colors cursor-pointer">
                 <option value="" disabled>Select...</option>
                 <option v-for="option in marketOptions" :key="option" :value="option">{{ option }}</option>
               </select>
             </div>
             <div>
               <label class="block text-[10px] font-bold text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider">Status</label>
-              <select v-model="form.Status" class="w-full appearance-none bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-xs text-terminal-text hover:border-terminal-gray/50 focus:border-terminal-accent focus:outline-none transition-colors cursor-pointer">
+              <select v-model="form.status" class="w-full appearance-none bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-xs text-terminal-text hover:border-terminal-gray/50 focus:border-terminal-accent focus:outline-none transition-colors cursor-pointer">
                 <option v-for="status in statusOptions" :key="status" :value="status">
                   {{ status }}
                 </option>
@@ -178,7 +190,7 @@ const submitTrade = async () => {
             <div>
               <label class="block text-[10px] font-bold text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider">Risk</label>
               <input
-                v-model="form.Risk"
+                v-model="form.risk"
                 type="number"
                 step="any"
                 placeholder="0.00"
@@ -188,7 +200,7 @@ const submitTrade = async () => {
             <div>
               <label class="block text-[10px] font-bold text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider">PNL</label>
               <input
-                v-model="form.PNL"
+                v-model="form.pnl"
                 type="number"
                 step="any"
                 placeholder="0.00"
@@ -198,11 +210,11 @@ const submitTrade = async () => {
           </div>
 
           <!-- MAE & MFE (Only show if closed) -->
-          <div v-if="form.Status === 'Closed'" class="grid grid-cols-2 gap-4 p-4 bg-terminal-black/30 border border-terminal-gray/30 rounded-xl animate-in fade-in slide-in-from-top-1 duration-300">
+          <div v-if="form.status === 'Closed'" class="grid grid-cols-2 gap-4 p-4 bg-terminal-black/30 border border-terminal-gray/30 rounded-xl animate-in fade-in slide-in-from-top-1 duration-300">
             <div>
               <label class="block text-[10px] font-bold text-terminal-text/40 mb-1.5 ml-1 uppercase tracking-widest">MAE (Adverse)</label>
               <input
-                v-model="form.MAE"
+                v-model="form.mae"
                 type="number"
                 step="any"
                 placeholder="0.00"
@@ -212,7 +224,7 @@ const submitTrade = async () => {
             <div>
               <label class="block text-[10px] font-bold text-terminal-text/40 mb-1.5 ml-1 uppercase tracking-widest">MFE (Favorable)</label>
               <input
-                v-model="form.MFE"
+                v-model="form.mfe"
                 type="number"
                 step="any"
                 placeholder="0.00"
@@ -221,15 +233,13 @@ const submitTrade = async () => {
             </div>
           </div>
 
-
-
           <!-- Before Picture URL -->
           <div>
             <label class="block text-xs font-medium text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider flex items-center gap-2">
               <ImageIcon class="w-3.5 h-3.5" /> Before Picture (URL)
             </label>
             <input
-              v-model="form['Before Picture']"
+              v-model="form.beforePictureUrl"
               class="w-full bg-terminal-black border border-terminal-gray rounded-lg hover:border-terminal-gray/50 focus:border-terminal-accent focus:ring-1 focus:ring-terminal-accent/20 text-terminal-highlight px-3 py-2 outline-none font-mono text-xs placeholder-terminal-text/30 transition-all"
               placeholder="Paste snapshot link..."
             />
@@ -239,7 +249,7 @@ const submitTrade = async () => {
           <div>
             <label class="block text-xs font-medium text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider">Before Journal</label>
             <textarea
-              v-model="form['Before Journal']"
+              v-model="form.beforeJournal"
               rows="6"
               class="w-full bg-terminal-black border border-terminal-gray rounded-lg hover:border-terminal-gray/50 focus:border-terminal-accent focus:ring-1 focus:ring-terminal-accent/20 text-terminal-highlight px-3 py-3 outline-none text-sm resize-none placeholder-terminal-text/30 leading-relaxed transition-all"
               placeholder="Analysis, setup details, and plan..."
@@ -262,11 +272,11 @@ const submitTrade = async () => {
 
         <!-- Right: Image Preview (60%) -->
         <div class="flex-1 bg-terminal-black flex items-center justify-center relative group overflow-hidden">
-          <img 
-            v-if="form['Before Picture']" 
-            :src="form['Before Picture']" 
-            class="w-full h-full object-contain opacity-90 group-hover:opacity-100 transition-all duration-500" 
-            alt="Preview" 
+          <img
+            v-if="form.beforePictureUrl"
+            :src="form.beforePictureUrl"
+            class="w-full h-full object-contain opacity-90 group-hover:opacity-100 transition-all duration-500"
+            alt="Preview"
           />
           <div v-else class="flex flex-col items-center gap-3 text-terminal-text/20">
             <div class="p-6 border-2 border-dashed border-terminal-gray/20 rounded-full">
@@ -274,9 +284,8 @@ const submitTrade = async () => {
             </div>
             <span class="text-xs uppercase font-bold tracking-[0.2em] opacity-30">Image Preview Area</span>
           </div>
-          
-          <!-- Overlay Label -->
-          <div v-if="form['Before Picture']" class="absolute bottom-4 right-4 px-3 py-1.5 bg-black/60 backdrop-blur-md border border-white/10 rounded-md text-[10px] text-white uppercase font-bold tracking-widest opacity-0 group-hover:opacity-100 transition-opacity">
+
+          <div v-if="form.beforePictureUrl" class="absolute bottom-4 right-4 px-3 py-1.5 bg-black/60 backdrop-blur-md border border-white/10 rounded-md text-[10px] text-white uppercase font-bold tracking-widest opacity-0 group-hover:opacity-100 transition-opacity">
             Live Preview
           </div>
         </div>
@@ -289,7 +298,7 @@ const submitTrade = async () => {
           {{ message.text }}
         </div>
         <div v-else></div>
-        
+
         <button
           type="submit"
           :disabled="isSubmitting"

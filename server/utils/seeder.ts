@@ -22,15 +22,21 @@ export async function seedSpreadsheet(client: any, spreadsheetId: string): Promi
     await client.spreadsheets.values.clear({ spreadsheetId, range: 'Master' })
 
     const headers = [
-      'ID', 'Date', 'Pair', 'Market', 'Direction', 'Status', 'Entry Price', 'Exit Price',
+      'ID', 'Created At', 'Date', 'Pair', 'Market', 'Direction', 'Status', 'Entry Price', 'Exit Price',
       'Size', 'PnL', 'MAE', 'MFE', 'Checklist Score', 'Tier', 'Rules Followed',
-      'Mental Category', 'Emotions', 'Session', 'Strategies', 'Setups', 'Notes'
+      'Mental Game Category', 'Emotions', 'Session', 'Strategies', 'Setups', 'During Journal'
     ]
 
+    const formatSeedDate = (date?: string) => {
+      const m = date?.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+      return m ? `${m[2]}/${m[3]}/${m[1]}` : (date || '')
+    }
+
     const mockTrades = getMockTrades()
-    const rows = mockTrades.map((trade: any, idx: number) => [
+    const rows = mockTrades.map((trade, idx: number) => [
       String(idx + 1),
-      trade.date || '',
+      trade.createdAt || '',
+      formatSeedDate(trade.date),
       trade.pair || '',
       trade.market || '',
       trade.direction || '',
@@ -45,11 +51,11 @@ export async function seedSpreadsheet(client: any, spreadsheetId: string): Promi
       trade.tier || '',
       trade.rulesFollowed ? 'TRUE' : 'FALSE',
       trade.mentalCategory || '',
-      Array.isArray(trade.emotions) ? trade.emotions.join(',') : '',
+      trade.tags.Emotions?.length ? JSON.stringify(trade.tags.Emotions) : '',
       trade.session || '',
-      trade.Strategies || '',
-      trade.Setups || '',
-      trade.Notes || ''
+      trade.tags.Strategies?.length ? JSON.stringify(trade.tags.Strategies) : '',
+      trade.tags.Setups?.length ? JSON.stringify(trade.tags.Setups) : '',
+      trade.duringJournal || ''
     ])
 
     await client.spreadsheets.values.update({

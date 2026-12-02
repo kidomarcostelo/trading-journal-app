@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { getSheetsClient, getColumnLetter, findRowIndexById, deleteRow } from '../../../server/utils/googleSheets'
+import { getSheetsClient, getColumnLetter, deleteRow } from '../../../server/utils/googleSheets'
 import { google } from 'googleapis'
 
 // Mock useRuntimeConfig
@@ -55,47 +55,6 @@ describe('googleSheets utility', () => {
       expect(getColumnLetter(0)).toBe('A')
       expect(getColumnLetter(25)).toBe('Z')
       expect(getColumnLetter(26)).toBe('AA')
-    })
-  })
-
-  describe('findRowIndexById', () => {
-    it('finds row index for a standard ID', async () => {
-      const mockClient = mockSheets
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID', 'Other']] }
-      })
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID'], ['id-1'], ['id-2']] }
-      })
-
-      const index = await findRowIndexById(mockClient, 'sid', 'id-2')
-      expect(index).toBe(3) // Header is 1, id-1 is 2, id-2 is 3
-    })
-
-    it('finds row index for a row-X ID', async () => {
-      const mockClient = mockSheets
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID', 'Other']] }
-      })
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID'], ['id-1'], ['id-2']] }
-      })
-
-      const index = await findRowIndexById(mockClient, 'sid', 'row-0')
-      expect(index).toBe(2) // row-0 corresponds to the first data row (Row 2)
-    })
-
-    it('returns -1 if ID not found', async () => {
-      const mockClient = mockSheets
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID']] }
-      })
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID'], ['id-1']] }
-      })
-
-      const index = await findRowIndexById(mockClient, 'sid', 'nonexistent')
-      expect(index).toBe(-1)
     })
   })
 

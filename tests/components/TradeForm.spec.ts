@@ -57,7 +57,7 @@ describe('TradeForm', () => {
     
     // We need to find the actual component instance to check the form state
     const formComponent = wrapper.findComponent(TradeForm)
-    expect((formComponent.vm as any).form.Pair).toBe('BTC/USD')
+    expect((formComponent.vm as any).form.pair).toBe('BTC/USD')
   })
 
   it('renders new behavioral fields when status is Closed', async () => {
@@ -66,7 +66,7 @@ describe('TradeForm', () => {
     const formComponent = wrapper.findComponent(TradeForm)
     
     // Set status to Closed
-    ;(formComponent.vm as any).form.Status = 'Closed'
+    ;(formComponent.vm as any).form.status = 'Closed'
     await nextTick()
     
     expect(wrapper.text()).toContain('MAE (Adverse)')

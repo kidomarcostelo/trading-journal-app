@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, toRef } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { LayoutDashboard, BarChart3, TrendingUp, RefreshCw, Filter } from 'lucide-vue-next'
 import type { Trade } from '~/types'
 import AnalyticsDashboard from '~/components/AnalyticsDashboard.vue'
@@ -38,8 +38,7 @@ const { getPairStats, getTopProfitablePairs } = useAnalytics()
 const uniquePairs = computed(() => {
   const pairs = new Set<string>()
   filteredTrades.value.forEach(t => {
-    const pair = t.pair || t.Pair
-    if (pair) pairs.add(String(pair))
+    if (t.pair) pairs.add(t.pair)
   })
   return Array.from(pairs).sort()
 })
@@ -47,7 +46,7 @@ const uniquePairs = computed(() => {
 const pairCounts = computed(() => {
   const counts: Record<string, number> = {}
   filteredTrades.value.forEach(t => {
-    const pair = String(t.pair || t.Pair || 'Unknown')
+    const pair = t.pair || 'Unknown'
     counts[pair] = (counts[pair] || 0) + 1
   })
   return counts
@@ -72,7 +71,7 @@ const pairStats = computed(() => {
 
 const selectedPairTrades = computed(() => {
   if (!selectedPair.value) return []
-  return filteredTrades.value.filter(t => (t.pair === selectedPair.value || t.Pair === selectedPair.value))
+  return filteredTrades.value.filter(t => t.pair === selectedPair.value)
 })
 </script>
 

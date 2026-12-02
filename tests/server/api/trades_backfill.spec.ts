@@ -2,33 +2,39 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import handler from '~/server/api/trades/backfill.post'
 import { H3Event } from 'h3'
 
-// Mock dependencies
-vi.mock('~/server/utils/googleSheets', () => ({
-  getSheetsClient: vi.fn(),
-}))
-
 vi.mock('~/server/utils/marketData', () => ({
   getHistoricalHighLow: vi.fn(),
 }))
 
-// Mock global $fetch
-global.$fetch = vi.fn()
+global.$fetch = vi.fn() as any
 
 describe('Trades Backfill API', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it('should calculate MAE/MFE correctly for LONG trades', async () => {
+  it('should calculate MAE/MFE correctly for LONG canonical trades', async () => {
     const mockTrades = [
-      { 
-        ID: '1', Status: 'Closed', Action: 'Long', Pair: 'AAPL', 
-        Date: '2023-01-01', 'Exit Date': '2023-01-03',
-        'Entry Price': 100, MAE: '', MFE: '' 
-      }
+      {
+        id: '1',
+        createdAt: '2023-01-01T00:00:00.000Z',
+        status: 'Closed',
+        direction: 'Long',
+        pair: 'AAPL',
+        date: '2023-01-01',
+        exitDate: '2023-01-03',
+        entryPrice: 100,
+        beforePictures: [],
+        afterPictures: [],
+        checklistRulesChecked: [],
+        mentalGame: [],
+        tacticalSkill: [],
+        tags: {},
+        customFields: {},
+      },
     ]
     ;(global.$fetch as any).mockResolvedValue(mockTrades)
-    
+
     const { getHistoricalHighLow } = await import('~/server/utils/marketData')
     ;(getHistoricalHighLow as any).mockResolvedValue({ high: 110, low: 95 })
 
@@ -37,24 +43,36 @@ describe('Trades Backfill API', () => {
 
     expect(global.$fetch).toHaveBeenCalledWith('/api/trades/batch', expect.objectContaining({
       method: 'PUT',
-      body: [expect.objectContaining({
-        ID: '1',
-        MAE: '5.00', // 100 - 95
-        MFE: '10.00' // 110 - 100
-      })]
+      body: [{
+        id: '1',
+        mae: 5,
+        mfe: 10,
+      }],
     }))
   })
 
-  it('should calculate MAE/MFE correctly for SHORT trades', async () => {
+  it('should calculate MAE/MFE correctly for SHORT canonical trades', async () => {
     const mockTrades = [
-      { 
-        ID: '2', Status: 'Closed', Action: 'Short', Pair: 'TSLA', 
-        Date: '2023-01-01', 'Exit Date': '2023-01-03',
-        'Entry Price': 200, MAE: '', MFE: '' 
-      }
+      {
+        id: '2',
+        createdAt: '2023-01-01T00:00:00.000Z',
+        status: 'Closed',
+        direction: 'Short',
+        pair: 'TSLA',
+        date: '2023-01-01',
+        exitDate: '2023-01-03',
+        entryPrice: 200,
+        beforePictures: [],
+        afterPictures: [],
+        checklistRulesChecked: [],
+        mentalGame: [],
+        tacticalSkill: [],
+        tags: {},
+        customFields: {},
+      },
     ]
     ;(global.$fetch as any).mockResolvedValue(mockTrades)
-    
+
     const { getHistoricalHighLow } = await import('~/server/utils/marketData')
     ;(getHistoricalHighLow as any).mockResolvedValue({ high: 210, low: 180 })
 
@@ -63,21 +81,21 @@ describe('Trades Backfill API', () => {
 
     expect(global.$fetch).toHaveBeenCalledWith('/api/trades/batch', expect.objectContaining({
       method: 'PUT',
-      body: [expect.objectContaining({
-        ID: '2',
-        MAE: '10.00', // 210 - 200
-        MFE: '20.00'  // 200 - 180
-      })]
+      body: [{
+        id: '2',
+        mae: 10,
+        mfe: 20,
+      }],
     }))
   })
 
   it('should continue processing even if one trade fails', async () => {
     const mockTrades = [
-      { ID: '1', Status: 'Closed', Action: 'Long', Pair: 'FAIL', Date: '1', 'Exit Date': '2', 'Entry Price': 100 },
-      { ID: '2', Status: 'Closed', Action: 'Long', Pair: 'PASS', Date: '1', 'Exit Date': '2', 'Entry Price': 100 }
+      { id: '1', status: 'Closed', direction: 'Long', pair: 'FAIL', date: '2023-01-01', exitDate: '2023-01-02', entryPrice: 100 },
+      { id: '2', status: 'Closed', direction: 'Long', pair: 'PASS', date: '2023-01-01', exitDate: '2023-01-02', entryPrice: 100 },
     ]
     ;(global.$fetch as any).mockResolvedValue(mockTrades)
-    
+
     const { getHistoricalHighLow } = await import('~/server/utils/marketData')
     ;(getHistoricalHighLow as any)
       .mockRejectedValueOnce(new Error('Market Data Error'))
@@ -88,7 +106,7 @@ describe('Trades Backfill API', () => {
 
     expect(result.processed).toBe(1)
     expect(global.$fetch).toHaveBeenCalledWith('/api/trades/batch', expect.objectContaining({
-      body: [expect.objectContaining({ ID: '2' })]
+      body: [{ id: '2', mae: 10, mfe: 10 }],
     }))
   })
 })

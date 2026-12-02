@@ -27,7 +27,14 @@ describe('Dynamic Trading Checklist Types', () => {
       id: '123',
       createdAt: '2023-01-01',
       checklistScore: 12,
-      tier: 'S Tier'
+      tier: 'S Tier',
+      beforePictures: [],
+      afterPictures: [],
+      checklistRulesChecked: [],
+      mentalGame: [],
+      tacticalSkill: [],
+      tags: {},
+      customFields: {},
     }
     expect(trade.checklistScore).toBe(12)
     expect(trade.tier).toBe('S Tier')

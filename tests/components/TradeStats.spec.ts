@@ -4,10 +4,10 @@ import TradeStats from '../../components/TradeStats.vue'
 
 describe('TradeStats', () => {
   const mockTrades = [
-    { ID: '1', PnL: 100, Status: 'Closed' },
-    { ID: '2', PnL: -50, Status: 'Closed' },
-    { ID: '3', PnL: 200, Status: 'Closed' },
-    { ID: '4', PnL: 0, Status: 'Open' } // Open trades usually don't count for Win% unless realized
+    { id: '1', pnl: 100, status: 'Closed' },
+    { id: '2', pnl: -50, status: 'Closed' },
+    { id: '3', pnl: 200, status: 'Closed' },
+    { id: '4', pnl: 0, status: 'Open' } // Open trades usually don't count for Win% unless realized
   ]
 
   it('renders summary statistics', () => {
