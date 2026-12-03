@@ -12,16 +12,8 @@ vi.mock('~/composables/useAnalytics', () => {
     return isNaN(num) ? 0 : num
   }
 
-  const getVal = (obj: any, key: string) => {
-    if (!obj) return undefined
-    const keys = Object.keys(obj)
-    const lowerTarget = key.toLowerCase().trim()
-    const foundKey = keys.find(k => k.toLowerCase().trim() === lowerTarget)
-    return foundKey ? obj[foundKey] : undefined
-  }
-
   const isClosed = (t: any) => {
-    const status = String(getVal(t, 'status') || '').toLowerCase().trim()
+    const status = String(t?.status || '').toLowerCase().trim()
     return status === 'closed'
   }
 
@@ -46,7 +38,6 @@ vi.mock('~/composables/useAnalytics', () => {
       calculateMaxDrawdown: vi.fn().mockReturnValue(5.0),
       calculateMaxConsecutiveLosses: vi.fn().mockReturnValue(2),
       parseNumber,
-      getVal,
       isClosed
     })
   }

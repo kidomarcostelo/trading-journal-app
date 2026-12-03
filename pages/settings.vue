@@ -18,10 +18,26 @@ import {
 } from 'lucide-vue-next'
 import { useSettings } from '~/composables/useSettings'
 import { useToast } from '~/composables/useToast'
+import { useSessionContext } from '~/composables/useSessionContext'
 import type { ChipCategory } from '~/types'
 
 const { settings, fetchSettings, saveSettings, isLoading: isSaving } = useSettings()
 const { addToast } = useToast()
+const {
+    mode,
+    isDemoOrGuest,
+    canPersist,
+    journals,
+    activeJournalId,
+    needsReauth,
+    needsJournalSetup,
+    isSwitchingJournal,
+    journalSwitchEpoch,
+    loadSessionContext,
+    switchJournal,
+    unlinkJournal,
+    reauthenticate,
+} = useSessionContext()
 
 const { data: config, refresh: refreshConfig, pending: configLoading } = useFetch<ChipCategory[]>('/api/config')
 
@@ -50,8 +66,40 @@ const initLocalState = async () => {
 }
 
 onMounted(() => {
+    void loadSessionContext()
     initLocalState()
 })
+
+watch(() => journalSwitchEpoch.value, async () => {
+    localPanels.value = []
+    localChips.value = []
+    localTradeFormChips.value = []
+    if (config && 'value' in config) {
+        config.value = []
+    }
+    await refreshConfig?.()
+    await initLocalState()
+})
+
+const handleSwitchJournal = async (journalId: string) => {
+    try {
+        const switched = await switchJournal(journalId)
+        if (switched) {
+            addToast({ title: 'Journal Switched', message: 'Active Journal updated', type: 'success' })
+        }
+    } catch {
+        addToast({ title: 'Error', message: 'Failed to switch Journal', type: 'error' })
+    }
+}
+
+const handleUnlinkJournal = async (journalId: string) => {
+    try {
+        await unlinkJournal(journalId)
+        addToast({ title: 'Journal Unlinked', message: 'Removed from your list without deleting the spreadsheet', type: 'success' })
+    } catch {
+        addToast({ title: 'Error', message: 'Failed to unlink Journal', type: 'error' })
+    }
+}
 
 // Sync local chips when config loads
 watch(config, (newVal) => {
@@ -215,6 +263,71 @@ const addCategoryToPanel = (catId: string, panelId: string) => {
           <button @click="handleSaveLayout" :disabled="isSaving" class="px-8 py-2.5 bg-terminal-highlight text-terminal-black font-bold rounded-lg hover:bg-white transition-all flex items-center gap-2 disabled:opacity-50">
             <Save class="w-4 h-4" /> {{ isSaving ? 'Saving Layout...' : 'Save Layout' }}
           </button>
+        </div>
+      </div>
+
+      <div class="mb-10 bg-terminal-black/40 border border-terminal-gray rounded-2xl p-6 space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-sm font-bold uppercase tracking-[0.15em] text-terminal-highlight">Connected Journals</h2>
+            <p class="text-xs text-terminal-text/50 mt-1">
+              {{ isDemoOrGuest ? 'Live Demo Sandbox (changes are not written to user spreadsheets).' : 'Switch between your saved Google Sheet Journals or unlink entries from your list.' }}
+            </p>
+          </div>
+          <button
+            v-if="needsReauth"
+            @click="reauthenticate"
+            class="px-4 py-2 text-xs font-bold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 transition-colors"
+          >
+            Re-authenticate with Google
+          </button>
+        </div>
+
+        <div v-if="needsJournalSetup && !needsReauth" class="p-4 rounded-xl bg-terminal-black/60 border border-dashed border-terminal-gray text-xs text-terminal-text/70">
+          No active Journal connected yet. Use <span class="text-terminal-highlight font-semibold">Connect or Create a Journal</span> once spreadsheet setup is enabled, or reconnect an existing Journal manifest.
+        </div>
+
+        <div v-else-if="journals.length > 0" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div
+            v-for="journal in journals"
+            :key="journal.id"
+            class="p-3 rounded-xl border bg-terminal-black flex items-center justify-between gap-3"
+            :class="journal.id === activeJournalId ? 'border-terminal-accent/60' : 'border-terminal-gray/60'"
+          >
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-semibold text-terminal-highlight truncate">{{ journal.title }}</span>
+                <span
+                  v-if="journal.id === activeJournalId"
+                  class="text-[10px] px-1.5 py-0.5 rounded bg-terminal-accent/15 text-terminal-accent font-bold uppercase"
+                >
+                  Active
+                </span>
+              </div>
+              <p class="text-[10px] text-terminal-text/40 font-mono truncate">{{ journal.id }}</p>
+            </div>
+
+            <div v-if="mode === 'user'" class="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                v-if="journal.id !== activeJournalId"
+                :data-testid="`switch-journal-${journal.id}`"
+                :disabled="!canPersist || isSwitchingJournal"
+                @click="handleSwitchJournal(journal.id)"
+                class="px-2.5 py-1 text-[11px] font-semibold rounded bg-terminal-accent/15 hover:bg-terminal-accent/25 text-terminal-accent border border-terminal-accent/30 disabled:opacity-40"
+              >
+                Switch
+              </button>
+              <button
+                :data-testid="`unlink-journal-${journal.id}`"
+                :disabled="!canPersist || isSwitchingJournal"
+                @click="handleUnlinkJournal(journal.id)"
+                class="p-1.5 rounded text-terminal-text/50 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"
+                title="Unlink from Journals list (does not delete spreadsheet)"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 

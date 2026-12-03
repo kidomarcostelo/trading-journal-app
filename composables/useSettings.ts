@@ -1,15 +1,18 @@
 import type { ChecklistRule, TierThreshold, StrategyChecklistConfig } from '../types'
+import { useSafeState } from '../utils/nuxtState'
+
+const DEFAULT_TRADE_FORM_CHIPS = ['Strategies', 'Price Action']
 
 export const useSettings = () => {
-  const settings = useState('settings-layout', () => ({
+  const settings = useSafeState('settings-layout', () => ({
     panels: [] as { id: string, title: string, categories: string[] }[],
-    visibleTradeFormChips: ['Strategies', 'Price Action'] as string[]
+    visibleTradeFormChips: [...DEFAULT_TRADE_FORM_CHIPS] as string[]
   }))
   
-  const strategyChecklists = useState<StrategyChecklistConfig>('settings-strategy-checklists', () => ({}))
+  const strategyChecklists = useSafeState<StrategyChecklistConfig>('settings-strategy-checklists', () => ({}))
   
-  const isLoading = useState('settings-loading', () => false)
-  const error = useState<any>('settings-error', () => null)
+  const isLoading = useSafeState('settings-loading', () => false)
+  const error = useSafeState<unknown>('settings-error', () => null)
 
   const fetchSettings = async () => {
     isLoading.value = true
@@ -90,6 +93,15 @@ export const useSettings = () => {
     settings.value = newLayout as any
   }
 
+  const resetSettings = () => {
+    settings.value = {
+      panels: [],
+      visibleTradeFormChips: [...DEFAULT_TRADE_FORM_CHIPS],
+    }
+    strategyChecklists.value = {}
+    error.value = null
+  }
+
   return {
     settings,
     strategyChecklists,
@@ -98,6 +110,7 @@ export const useSettings = () => {
     fetchSettings,
     saveSettings,
     saveChecklistConfig,
-    updateLayout
+    updateLayout,
+    resetSettings
   }
 }

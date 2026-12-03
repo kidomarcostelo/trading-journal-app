@@ -4,46 +4,47 @@ import TradeSummaryCard from '../../components/TradeSummaryCard.vue'
 
 describe('TradeSummaryCard', () => {
   const mockTrade = {
-    ID: '1',
-    Pair: 'BTC/USD',
-    Action: 'Long',
-    Market: 'Crypto',
-    Status: 'Open',
-    Date: '01/11/2026'
+    id: '1',
+    pair: 'BTC/USD',
+    direction: 'Long',
+    market: 'Crypto',
+    status: 'Open',
+    date: '2026-01-11',
   }
 
   it('renders trade details correctly', () => {
     const wrapper = mount(TradeSummaryCard, {
-      props: { trade: mockTrade }
+      props: { trade: mockTrade },
     })
-    
+
     expect(wrapper.text()).toContain('BTC/USD')
     expect(wrapper.text()).toContain('Open')
-    expect(wrapper.text()).toContain('01/11/2026')
+    expect(wrapper.text()).toContain('2026-01-11')
   })
 
   it('renders outcome arrow for closed trades', () => {
     const wrapper = mount(TradeSummaryCard, {
       props: {
         trade: {
-          Status: 'Closed',
+          id: '1',
+          status: 'Closed',
           pnl: 100,
-          Pair: 'BTC/USD'
-        }
-      }
+          pair: 'BTC/USD',
+        },
+      },
     })
-    
-    // Check for win arrow (ArrowUp is rendered as an SVG)
+
     expect(wrapper.find('svg.text-emerald-400').exists()).toBe(true)
 
     const lossWrapper = mount(TradeSummaryCard, {
       props: {
         trade: {
-          Status: 'Closed',
+          id: '2',
+          status: 'Closed',
           pnl: -50,
-          Pair: 'ETH/USD'
-        }
-      }
+          pair: 'ETH/USD',
+        },
+      },
     })
     expect(lossWrapper.find('svg.text-rose-400').exists()).toBe(true)
   })
@@ -52,45 +53,43 @@ describe('TradeSummaryCard', () => {
     const wrapper = mount(TradeSummaryCard, {
       props: {
         trade: {
-          Pair: 'BTC/USD',
-          Action: 'Long',
-          Status: 'Open'
-        }
-      }
+          id: '1',
+          pair: 'BTC/USD',
+          direction: 'Long',
+          status: 'Open',
+        },
+      },
     })
-    
-    // Check for Emerald color based on Status
+
     const statusText = wrapper.find('.text-emerald-400')
     expect(statusText.exists()).toBe(true)
   })
 
-  it('formats Excel serial dates correctly', () => {
+  it('falls back to createdAt date prefix when date is omitted', () => {
     const wrapper = mount(TradeSummaryCard, {
-      props: { 
+      props: {
         trade: {
-          Pair: 'ETH/USD',
-          Date: '45658' // Excel serial for ~2025-01-01
-        }
-      }
+          id: '1',
+          pair: 'ETH/USD',
+          createdAt: '2025-01-01T14:30:00.000Z',
+        },
+      },
     })
-    
-    // 45658 should map to roughly Jan 1 2025
-    expect(wrapper.text()).toMatch(/\d{2}\/\d{2}\/\d{4}/)
+
+    expect(wrapper.text()).toContain('2025-01-01')
   })
 
   it('emits delete event when delete button is clicked', async () => {
     const wrapper = mount(TradeSummaryCard, {
-      props: { trade: mockTrade }
+      props: { trade: mockTrade },
     })
-    
-    // Toggle menu
+
     await wrapper.find('button[aria-label="More options"]').trigger('click')
-    
-    // Click delete
+
     const deleteBtn = wrapper.find('button.text-error')
     expect(deleteBtn.exists()).toBe(true)
     await deleteBtn.trigger('click')
-    
+
     expect(wrapper.emitted().delete).toBeTruthy()
     expect(wrapper.emitted().delete[0]).toEqual(['1'])
   })

@@ -15,11 +15,7 @@ export interface ChipCategory {
 // Deprecating the old ChipConfig for now, or aliasing it
 export type ChipConfig = ChipCategory
 
-export interface TradeEntry {
-  [key: string]: any // Allow dynamic keys based on headers
-  id?: string
-  createdAt?: string
-}
+export type TradeEntry = Partial<Trade> & Record<string, any>
 
 export interface ChecklistRule {
   description: string
@@ -37,41 +33,92 @@ export type StrategyChecklistConfig = Record<string, {
   tiers: TierThreshold[]
 }>
 
-export interface Trade extends TradeEntry {
+export interface Trade {
   id: string
   createdAt: string
-  
+
   // Core Fields
   pair?: string
-  status?: TradeStatus
-  market?: TradeMarket
-  direction?: TradeDirection
+  direction?: TradeDirection | (string & {})
+  market?: TradeMarket | (string & {})
+  status?: TradeStatus | (string & {})
   date?: string
-  
-  // Checklist & Tier
-  checklistScore?: number
-  tier?: string
-  
+  exitDate?: string
+
   // Metrics
   entryPrice?: number
   exitPrice?: number
   size?: number
   pnl?: number
+  risk?: number
+  rr?: number
   mae?: number
   mfe?: number
-  
-  // Behavioral & Execution
+
+  // Media & Journals
+  beforePictures: string[]
+  afterPictures: string[]
+  beforeJournal?: string
+  duringJournal?: string
+  afterJournal?: string
+  reviewJournal?: string
+
+  // Checklist & Behavioral Execution
+  checklistScore?: number
+  tier?: string
+  checklistRulesChecked: string[]
   rulesFollowed?: boolean
-  mentalCategory?: 'A' | 'B' | 'C'
-  emotions?: string[]
-  
-  // Timing
-  entryTime?: string
-  exitTime?: string
-  session?: 'London' | 'New York' | 'Asia' | 'Overnight'
+  mentalCategory?: string
+  mentalGame: string[]
+  tacticalCategory?: string
+  tacticalSkill: string[]
+  session?: string
+
+  // Dynamic Tag Categories and Preserved Extra Spreadsheet Columns
+  tags: Record<string, string[]>
+  customFields: Record<string, string>
 }
+
+export type NewTradeInput = Partial<Omit<Trade, 'id' | 'createdAt'>> & {
+  id?: string
+  createdAt?: string
+}
+
+export type TradePatch = Partial<{
+  [K in keyof Omit<Trade, 'id' | 'customFields'>]: Trade[K] | null
+}>
 
 export interface AppConfig {
   spreadsheetId: string
   chips: ChipCategory[]
+}
+
+export type SessionMode = 'demo' | 'guest' | 'user'
+
+export interface SessionUserProfile {
+  email: string
+  name?: string
+  picture?: string
+  isGuest: boolean
+}
+
+export interface JournalEntry {
+  id: string
+  title: string
+  lastOpenedAt: string
+}
+
+export interface JournalManifest {
+  activeJournalId: string | null
+  journals: JournalEntry[]
+}
+
+export interface ClientSessionContext {
+  mode: SessionMode
+  user: SessionUserProfile | null
+  activeSpreadsheetId: string | null
+  canPersist: boolean
+  canUploadMedia: boolean
+  needsReauth: boolean
+  needsJournalSetup: boolean
 }

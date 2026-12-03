@@ -13,20 +13,29 @@ import {
   X,
   ClipboardCheck
 } from 'lucide-vue-next'
-import type { ChipCategory } from '~/types'
+import type { ChipCategory, Trade, TradePatch } from '~/types'
 import SaveControls from '~/components/ui/SaveControls.vue'
 import DeleteConfirmationModal from '~/components/ui/DeleteConfirmationModal.vue'
 import FloatingChecklist from '~/components/FloatingChecklist.vue'
 import { useUI } from '~/composables/useUI'
 import { useSettings } from '~/composables/useSettings'
+import { useSessionContext } from '~/composables/useSessionContext'
 
 const { activeTab } = useUI()
 const { settings, fetchSettings, isLoading: isSettingsLoading } = useSettings()
+const {
+  selectedTradeId,
+  journalSwitchEpoch,
+  needsReauth,
+  needsJournalSetup,
+  reauthenticate,
+  loadSessionContext,
+  registerBeforeJournalSwitch,
+} = useSessionContext()
 const isCreatingTrade = ref(false)
-const selectedTradeId = ref<string | null>(null)
 
 onMounted(async () => {
-  await fetchSettings()
+  await Promise.all([loadSessionContext(), fetchSettings()])
 })
 
 // Deletion State
@@ -35,8 +44,8 @@ const isDeletingTrade = ref(false)
 const tradeToDeleteId = ref<string | null>(null)
 
 // Fetch Trades & Config
-const { data: trades, refresh, pending } = await useFetch<any[]>('/api/trades')
-const { data: config } = await useFetch<ChipCategory[]>('/api/config')
+const { data: trades, refresh, pending } = await useFetch<Trade[]>('/api/trades')
+const { data: config, refresh: refreshConfig } = await useFetch<ChipCategory[]>('/api/config')
 
 // Unified Trade Logic
 import { useTrades } from '~/composables/useTrades'
@@ -62,12 +71,6 @@ watch(filterPeriod, (newVal) => {
   if (newVal === 'custom') showCalendar.value = true
 })
 
-const handleFilterChange = () => {
-  if (filterPeriod.value === 'custom') {
-    showCalendar.value = true
-  }
-}
-
 const handleFilterClick = () => {
   if (filterPeriod.value === 'custom') {
     showCalendar.value = true
@@ -76,9 +79,10 @@ const handleFilterClick = () => {
 
 const activeDetailTab = ref<'journal' | 'charts' | 'review' | 'analytics'>('journal')
 const showChecklist = ref(false)
+const checklistValidityByTrade = ref<Record<string, boolean>>({})
 
 const activeTrade = computed(() => {
-  return filteredTrades.value.find(t => String(t.ID || t.id) === String(selectedTradeId.value))
+  return filteredTrades.value.find(t => String(t.id) === String(selectedTradeId.value))
 })
 
 // Force re-render for live duration every minute
@@ -87,46 +91,42 @@ let durationInterval: NodeJS.Timer | null = null
 
 const tradeDuration = computed(() => {
   if (!activeTrade.value) return '--'
-  const _ = now.value
+  void now.value
   return getDuration(
-    activeTrade.value.Date || activeTrade.value['Date Created'] || activeTrade.value.createdAt, 
-    activeTrade.value['Exit Date'], 
-    activeTrade.value.Status
+    activeTrade.value.date || activeTrade.value.createdAt,
+    activeTrade.value.exitDate,
+    activeTrade.value.status
   )
 })
 
 // Contextual Analytics: Filter by Active Trade Pair
 const analyticsTrades = computed(() => {
-  if (!activeTrade.value || !activeTrade.value.Pair) return filteredTrades.value
-  const currentPair = activeTrade.value.Pair.toLowerCase()
-  return filteredTrades.value.filter(t => (t.Pair || '').toLowerCase() === currentPair)
+  if (!activeTrade.value?.pair) return filteredTrades.value
+  const currentPair = activeTrade.value.pair.toLowerCase()
+  return filteredTrades.value.filter(t => (t.pair || '').toLowerCase() === currentPair)
 })
 
 const saveTrades = async (dirtyIds: Set<string>) => {
   if (dirtyIds.size === 0) return
-  const tradesToSave = trades.value?.filter(t => dirtyIds.has(t.ID || t.id)) || []
+  const tradesToSave = trades.value?.filter(t => dirtyIds.has(t.id)) || []
   if (tradesToSave.length === 0) return
 
   // Blocker Validation
-  const invalidTrade = tradesToSave.find(t => t.isChecklistValid === false)
+  const invalidTrade = tradesToSave.find(t => checklistValidityByTrade.value[t.id] === false)
   if (invalidTrade) {
-    addToast({ title: 'Validation Error', message: `Trade ${invalidTrade.Pair || 'entry'} is missing mandatory checklist rules.`, type: 'error' })
+    addToast({ title: 'Validation Error', message: `Trade ${invalidTrade.pair || 'entry'} is missing mandatory checklist rules.`, type: 'error' })
     throw new Error('Checklist validation failed')
   }
 
-  const payload = tradesToSave.map(trade => {
-    const tradeData: any = { ...trade }
-    for (const key in tradeData) {
-      if (Array.isArray(tradeData[key])) tradeData[key] = tradeData[key].join(', ')
-    }
-    return tradeData
-  })
-
   try {
-    const result = await $fetch<{ success: boolean, count: number }>('/api/trades/batch', {
+    const result = await $fetch<{ success: boolean; count: number; trades?: Trade[] }>('/api/trades/batch', {
       method: 'PUT',
-      body: payload
+      body: tradesToSave
     })
+    if (Array.isArray(result.trades) && trades.value) {
+      const updatedById = new Map(result.trades.map(t => [t.id, t]))
+      trades.value = trades.value.map(t => updatedById.get(t.id) ?? t)
+    }
     addToast({ title: 'Success', message: `${result.count} trade(s) saved`, type: 'success' })
   } catch (err) {
     addToast({ title: 'Error', message: 'Failed to save trades', type: 'error' })
@@ -136,18 +136,44 @@ const saveTrades = async (dirtyIds: Set<string>) => {
 
 const { saveMode, isDirty, dirtyTradeIds, isLoading, trackChange, triggerSave, onNavigate } = useAutoSave(saveTrades)
 
-const handleTradeUpdate = (fieldsToUpdate: any) => {
+watch(() => journalSwitchEpoch.value, async () => {
+  if (trades?.value) trades.value = []
+  if (config?.value) config.value = []
+  checklistValidityByTrade.value = {}
+  dirtyTradeIds?.value?.clear?.()
+  selectedTradeId.value = null
+  isCreatingTrade.value = false
+  await Promise.all([
+    refresh?.(),
+    refreshConfig?.(),
+    fetchSettings?.(),
+  ])
+})
+
+let unregisterBeforeJournalSwitch: (() => void) | null = null
+
+const handleTradeUpdate = (fieldsToUpdate: TradePatch) => {
   if (!activeTrade.value || !trades.value) return
-  const index = trades.value.findIndex(t => String(t.ID || t.id) === String(selectedTradeId.value))
+  const index = trades.value.findIndex(t => String(t.id) === String(selectedTradeId.value))
   if (index !== -1) {
     const currentTrade = trades.value[index]
-    
-    // Use shared logic for updates (e.g. auto Exit Date)
     const processedUpdates = processTradeUpdate(currentTrade, fieldsToUpdate)
+    const mergedTags = processedUpdates.tags
+      ? { ...(currentTrade.tags || {}), ...processedUpdates.tags }
+      : currentTrade.tags
 
-    trades.value[index] = { ...trades.value[index], ...processedUpdates }
-    trackChange(activeTrade.value.ID || activeTrade.value.id)
+    trades.value[index] = {
+      ...currentTrade,
+      ...processedUpdates,
+      ...(mergedTags ? { tags: mergedTags } : {}),
+    } as Trade
+    trackChange(currentTrade.id)
   }
+}
+
+const handleChecklistValidity = (valid: boolean) => {
+  if (!activeTrade.value) return
+  checklistValidityByTrade.value[activeTrade.value.id] = valid
 }
 
 const selectTrade = async (id: string) => {
@@ -157,14 +183,11 @@ const selectTrade = async (id: string) => {
   selectedTradeId.value = id
 }
 
-const handleTradeCreated = async (newTrade: any) => {
+const handleTradeCreated = async (newTrade?: Partial<Trade>) => {
   await refresh()
   isCreatingTrade.value = false
-  if (newTrade) {
-    const idKey = Object.keys(newTrade).find(k => k.toLowerCase() === 'id')
-    if (idKey && newTrade[idKey]) {
-      selectedTradeId.value = newTrade[idKey].toString()
-    }
+  if (newTrade?.id) {
+    selectedTradeId.value = String(newTrade.id)
   }
 }
 
@@ -180,9 +203,9 @@ const executeDelete = async () => {
     await $fetch('/api/trades', { method: 'DELETE', query: { id: tradeToDeleteId.value } })
     addToast({ title: 'Deleted', message: 'Trade removed', type: 'success' })
     if (trades.value) {
-      trades.value = trades.value.filter(t => String(t.ID || t.id) !== String(tradeToDeleteId.value))
+      trades.value = trades.value.filter(t => String(t.id) !== String(tradeToDeleteId.value))
     }
-    selectedTradeId.value = trades.value?.[0]?.ID?.toString() || null
+    selectedTradeId.value = trades.value?.[0]?.id?.toString() || null
     showDeleteModal.value = false
   } catch (err) {
     addToast({ title: 'Error', message: 'Failed to delete trade', type: 'error' })
@@ -191,16 +214,8 @@ const executeDelete = async () => {
   }
 }
 
-const formatDate = (val: any) => {
+const formatDate = (val: unknown) => {
   if (!val) return '--'
-  const numVal = Number(val)
-  if (!isNaN(numVal)) {
-    if (numVal > 20000 && numVal < 100000) {
-      return new Date((numVal - 25569) * 86400 * 1000).toLocaleDateString()
-    } else if (numVal > 100000) {
-      return new Date(numVal).toLocaleDateString()
-    }
-  }
   return String(val)
 }
 
@@ -238,12 +253,27 @@ onMounted(() => {
   window.addEventListener('mousemove', doListResize)
   window.addEventListener('mouseup', stopListResize)
   durationInterval = setInterval(() => { now.value = Date.now() }, 60000)
+  unregisterBeforeJournalSwitch = registerBeforeJournalSwitch(async () => {
+    if (!isDirty.value) return true
+    if (saveMode.value === 'auto' || saveMode.value === 'navigation') {
+      await triggerSave()
+      return true
+    }
+    const discard = typeof window !== 'undefined' && typeof window.confirm === 'function'
+      ? window.confirm('You have unsaved changes in this Journal. Switch Journals and discard unsaved edits?')
+      : false
+    if (discard) {
+      dirtyTradeIds?.value?.clear?.()
+    }
+    return discard
+  })
 })
 
 onUnmounted(() => {
   window.removeEventListener('mousemove', doListResize)
   window.removeEventListener('mouseup', stopListResize)
   if (durationInterval) clearInterval(durationInterval)
+  unregisterBeforeJournalSwitch?.()
 })
 </script>
 
@@ -368,15 +398,15 @@ onUnmounted(() => {
            <div class="flex flex-col md:flex-row md:items-end justify-between gap-6">
              <div class="flex flex-col gap-2">
                <div class="flex items-center gap-3">
-                 <h1 class="text-3xl font-bold text-terminal-highlight tracking-tight">{{ activeTrade.Pair }}</h1>
-                 <button @click="confirmDelete(activeTrade.ID || activeTrade.id)" class="ml-2 p-1.5 rounded-lg text-terminal-text/40 hover:text-error hover:bg-error/10 transition-all"><Trash2 class="w-4 h-4" /></button>
+                 <h1 class="text-3xl font-bold text-terminal-highlight tracking-tight">{{ activeTrade.pair }}</h1>
+                 <button @click="confirmDelete(activeTrade.id)" class="ml-2 p-1.5 rounded-lg text-terminal-text/40 hover:text-error hover:bg-error/10 transition-all"><Trash2 class="w-4 h-4" /></button>
                </div>
                <div class="flex items-center gap-4 text-sm text-terminal-text/60">
-                 <span :class="activeTrade.Status === 'Open' ? 'text-emerald-400 font-medium' : ''">{{ activeTrade.Status }}</span>
+                 <span :class="activeTrade.status === 'Open' ? 'text-emerald-400 font-medium' : ''">{{ activeTrade.status }}</span>
                  <span class="w-1 h-1 rounded-full bg-terminal-gray/40"></span>
-                 <span>{{ activeTrade.Market }}</span>
+                 <span>{{ activeTrade.market }}</span>
                  <span class="w-1 h-1 rounded-full bg-terminal-gray/40"></span>
-                 <span>{{ formatDate(activeTrade.createdAt || activeTrade.Date || activeTrade['Date Created']) }}</span>
+                 <span>{{ formatDate(activeTrade.date || activeTrade.createdAt) }}</span>
                  <span class="w-1 h-1 rounded-full bg-terminal-gray/40"></span>
                  <span>{{ tradeDuration }}</span>
                </div>
@@ -436,6 +466,24 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <div v-else-if="needsReauth" class="p-8 max-w-2xl mx-auto text-center py-20 space-y-4">
+        <LayoutDashboard class="w-12 h-12 mx-auto text-amber-400/70" />
+        <h3 class="text-lg font-semibold text-terminal-highlight">Google Authentication Required</h3>
+        <p class="text-sm text-terminal-text/60">Your Google OAuth session expired or is missing required spreadsheet/Drive permissions.</p>
+        <button @click="reauthenticate" class="px-5 py-2.5 bg-terminal-accent text-terminal-black font-bold rounded-lg hover:bg-white transition-colors">
+          Re-authenticate with Google
+        </button>
+      </div>
+
+      <div v-else-if="needsJournalSetup" class="p-8 max-w-2xl mx-auto text-center py-20 space-y-4">
+        <LayoutDashboard class="w-12 h-12 mx-auto text-terminal-accent/60" />
+        <h3 class="text-lg font-semibold text-terminal-highlight">Connect or Create a Journal</h3>
+        <p class="text-sm text-terminal-text/60">No Google Sheet Journal is linked to your account yet.</p>
+        <NuxtLink to="/settings" class="inline-block px-5 py-2.5 bg-terminal-accent text-terminal-black font-bold rounded-lg hover:bg-white transition-colors">
+          Open Journal Settings
+        </NuxtLink>
+      </div>
+
       <div v-else class="p-8 max-w-4xl mx-auto text-center py-20 text-terminal-text/40">
         <LayoutDashboard class="w-12 h-12 mx-auto mb-4 opacity-20" />
         <h3 class="text-lg font-medium">Select a trade to view details</h3>
@@ -456,12 +504,12 @@ onUnmounted(() => {
           >
             <div v-if="showChecklist" class="mb-4">
               <FloatingChecklist 
-                :modelValue="Array.isArray(activeTrade?.checklistRulesChecked) ? activeTrade.checklistRulesChecked : activeTrade?.checklistRulesChecked ? activeTrade.checklistRulesChecked.split(', ') : []"
-                :strategy="activeTrade?.['Entry Strategies'] || activeTrade?.Strategies"
+                :modelValue="activeTrade?.checklistRulesChecked || []"
+                :strategy="activeTrade?.tags?.['Entry Strategies'] || activeTrade?.tags?.Strategies"
                 @update:modelValue="(val) => handleTradeUpdate({ checklistRulesChecked: val })"
                 @update:score="(score) => handleTradeUpdate({ checklistScore: score })"
                 @update:tier="(tier) => handleTradeUpdate({ tier: tier })"
-                @update:isValid="(valid) => handleTradeUpdate({ isChecklistValid: valid })"
+                @update:isValid="handleChecklistValidity"
               />
             </div>
           </transition>

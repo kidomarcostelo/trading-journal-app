@@ -140,7 +140,7 @@ const mountSuspense = () => {
 describe('Dashboard Analytics Tab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockTradesData.value = [{ id: '1', Pair: 'BTC/USD', Status: 'Open' }]
+    mockTradesData.value = [{ id: '1', pair: 'BTC/USD', status: 'Open' }]
   })
 
   it('renders Analytics tab and switches content', async () => {

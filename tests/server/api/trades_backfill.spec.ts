@@ -1,94 +1,114 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import handler from '~/server/api/trades/backfill.post'
+import { createTradeRepository } from '~/server/repositories/tradeRepository'
+import { InMemoryTradeAdapter } from '~/server/repositories/inMemoryTradeAdapter'
+import * as sessionContextMod from '~/server/session/sessionContext'
+import * as repoContextMod from '~/server/repositories/tradeRepositoryContext'
 import { H3Event } from 'h3'
-
-// Mock dependencies
-vi.mock('~/server/utils/googleSheets', () => ({
-  getSheetsClient: vi.fn(),
-}))
 
 vi.mock('~/server/utils/marketData', () => ({
   getHistoricalHighLow: vi.fn(),
 }))
 
-// Mock global $fetch
-global.$fetch = vi.fn()
+vi.mock('~/server/session/sessionContext', async (importOriginal) => {
+  const actual = await importOriginal<any>()
+  return {
+    ...actual,
+    resolveSessionContext: vi.fn(),
+  }
+})
 
-describe('Trades Backfill API', () => {
+vi.mock('~/server/repositories/tradeRepositoryContext', async (importOriginal) => {
+  const actual = await importOriginal<any>()
+  return {
+    ...actual,
+    resolveTradeRepositoryForContext: vi.fn(),
+  }
+})
+
+describe('Trades Backfill API (in-process via SessionContext)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(sessionContextMod.resolveSessionContext).mockResolvedValue({
+      mode: 'user',
+      user: { email: 'trader@gmail.com', isGuest: false },
+      activeSpreadsheetId: 'user-sheet-1',
+      canPersist: true,
+      canUploadMedia: true,
+      needsReauth: false,
+      toClientContext: vi.fn(),
+      getGoogleAuthClient: vi.fn(),
+      getGoogleSheetsClient: vi.fn(),
+      getJournalManifestStore: vi.fn(),
+      resolveActiveSpreadsheetId: async () => 'user-sheet-1',
+      setActiveSpreadsheetId: vi.fn(),
+    })
   })
 
-  it('should calculate MAE/MFE correctly for LONG trades', async () => {
-    const mockTrades = [
-      { 
-        ID: '1', Status: 'Closed', Action: 'Long', Pair: 'AAPL', 
-        Date: '2023-01-01', 'Exit Date': '2023-01-03',
-        'Entry Price': 100, MAE: '', MFE: '' 
-      }
-    ]
-    ;(global.$fetch as any).mockResolvedValue(mockTrades)
-    
+  it('calculates MAE/MFE for LONG trades and persists via TradeRepository without $fetch', async () => {
+    const adapter = new InMemoryTradeAdapter()
+    const repo = createTradeRepository(adapter)
+    await repo.create({
+      status: 'Closed',
+      direction: 'Long',
+      pair: 'AAPL',
+      date: '2023-01-01',
+      exitDate: '2023-01-03',
+      entryPrice: 100,
+    })
+
+    vi.mocked(repoContextMod.resolveTradeRepositoryForContext).mockResolvedValue({
+      repo,
+      isDemoOrGuest: false,
+    })
+
     const { getHistoricalHighLow } = await import('~/server/utils/marketData')
     ;(getHistoricalHighLow as any).mockResolvedValue({ high: 110, low: 95 })
 
-    const event = { context: {} } as H3Event
-    await handler(event)
+    const res = await handler({ context: {} } as H3Event)
+    expect(res).toEqual({ success: true, processed: 1, totalFound: 1 })
 
-    expect(global.$fetch).toHaveBeenCalledWith('/api/trades/batch', expect.objectContaining({
-      method: 'PUT',
-      body: [expect.objectContaining({
-        ID: '1',
-        MAE: '5.00', // 100 - 95
-        MFE: '10.00' // 110 - 100
-      })]
-    }))
+    const updated = await repo.list()
+    expect(updated[0].mae).toBe(5)
+    expect(updated[0].mfe).toBe(10)
   })
 
-  it('should calculate MAE/MFE correctly for SHORT trades', async () => {
-    const mockTrades = [
-      { 
-        ID: '2', Status: 'Closed', Action: 'Short', Pair: 'TSLA', 
-        Date: '2023-01-01', 'Exit Date': '2023-01-03',
-        'Entry Price': 200, MAE: '', MFE: '' 
-      }
-    ]
-    ;(global.$fetch as any).mockResolvedValue(mockTrades)
-    
-    const { getHistoricalHighLow } = await import('~/server/utils/marketData')
-    ;(getHistoricalHighLow as any).mockResolvedValue({ high: 210, low: 180 })
+  it('calculates MAE/MFE for SHORT trades and skips failing symbols cleanly', async () => {
+    const adapter = new InMemoryTradeAdapter()
+    const repo = createTradeRepository(adapter)
+    await repo.create({
+      status: 'Closed',
+      direction: 'Short',
+      pair: 'FAIL',
+      date: '2023-01-01',
+      exitDate: '2023-01-02',
+      entryPrice: 100,
+    })
+    await repo.create({
+      status: 'Closed',
+      direction: 'Short',
+      pair: 'TSLA',
+      date: '2023-01-01',
+      exitDate: '2023-01-03',
+      entryPrice: 200,
+    })
 
-    const event = { context: {} } as H3Event
-    await handler(event)
+    vi.mocked(repoContextMod.resolveTradeRepositoryForContext).mockResolvedValue({
+      repo,
+      isDemoOrGuest: false,
+    })
 
-    expect(global.$fetch).toHaveBeenCalledWith('/api/trades/batch', expect.objectContaining({
-      method: 'PUT',
-      body: [expect.objectContaining({
-        ID: '2',
-        MAE: '10.00', // 210 - 200
-        MFE: '20.00'  // 200 - 180
-      })]
-    }))
-  })
-
-  it('should continue processing even if one trade fails', async () => {
-    const mockTrades = [
-      { ID: '1', Status: 'Closed', Action: 'Long', Pair: 'FAIL', Date: '1', 'Exit Date': '2', 'Entry Price': 100 },
-      { ID: '2', Status: 'Closed', Action: 'Long', Pair: 'PASS', Date: '1', 'Exit Date': '2', 'Entry Price': 100 }
-    ]
-    ;(global.$fetch as any).mockResolvedValue(mockTrades)
-    
     const { getHistoricalHighLow } = await import('~/server/utils/marketData')
     ;(getHistoricalHighLow as any)
       .mockRejectedValueOnce(new Error('Market Data Error'))
-      .mockResolvedValueOnce({ high: 110, low: 90 })
+      .mockResolvedValueOnce({ high: 210, low: 180 })
 
-    const event = { context: {} } as H3Event
-    const result = await handler(event)
+    const res = await handler({ context: {} } as H3Event)
+    expect(res).toEqual({ success: true, processed: 1, totalFound: 2 })
 
-    expect(result.processed).toBe(1)
-    expect(global.$fetch).toHaveBeenCalledWith('/api/trades/batch', expect.objectContaining({
-      body: [expect.objectContaining({ ID: '2' })]
-    }))
+    const updated = await repo.list()
+    expect(updated[0].mae).toBeUndefined()
+    expect(updated[1].mae).toBe(10)
+    expect(updated[1].mfe).toBe(20)
   })
 })

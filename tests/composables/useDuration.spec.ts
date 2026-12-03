@@ -28,11 +28,10 @@ describe('useDuration', () => {
     expect(getDuration(start, undefined, 'Open')).toBe('1d 0h');
   });
 
-  it('calculates duration for Excel serial dates', () => {
+  it('calculates duration for day-only YYYY-MM-DD ISO strings', () => {
     const { getDuration } = useDuration();
-    // 45985 = 2025-11-22 (approx)
-    const start = 45985;
-    const end = 45987; // 2 days later
+    const start = '2025-11-22';
+    const end = '2025-11-24'; // 2 days later
     
     expect(getDuration(start, end)).toBe('2d 0h');
   });

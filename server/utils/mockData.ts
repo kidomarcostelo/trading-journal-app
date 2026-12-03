@@ -1,4 +1,5 @@
 import type { Trade, ChipCategory } from '~/types'
+import { buildCreatedTrade, normalizeStringArray } from '../repositories/tradeSchema'
 
 export const DEFAULT_MOCK_CHIPS: ChipCategory[] = [
   {
@@ -64,7 +65,7 @@ export const DEFAULT_MOCK_SETTINGS = {
 }
 
 export function getMockTrades(): Trade[] {
-  const seedTrades: Array<Partial<Trade> & { [key: string]: any }> = [
+  const seedTrades: Array<Record<string, any>> = [
     // 2026 Trades
     {
       id: 'demo-1',
@@ -729,8 +730,39 @@ export function getMockTrades(): Trade[] {
     }
   ]
 
-  return seedTrades.map((t, idx) => ({
-    createdAt: new Date(t.date || '01/01/2026').toISOString(),
-    ...t
-  })) as Trade[]
+  return seedTrades.map((t, idx) => {
+    const tags: Record<string, string[]> = {}
+    const strategies = normalizeStringArray(t.Strategies)
+    const setups = normalizeStringArray(t.Setups)
+    const emotions = normalizeStringArray(t.emotions)
+    if (strategies.length > 0) tags.Strategies = strategies
+    if (setups.length > 0) tags.Setups = setups
+    if (emotions.length > 0) tags.Emotions = emotions
+
+    return buildCreatedTrade(
+      {
+        id: t.id || `demo-${idx + 1}`,
+        createdAt: t.date || '01/01/2026',
+        date: t.date,
+        pair: t.pair,
+        market: t.market,
+        direction: t.direction,
+        status: t.status,
+        entryPrice: t.entryPrice,
+        exitPrice: t.exitPrice,
+        size: t.size,
+        pnl: t.pnl,
+        mae: t.mae,
+        mfe: t.mfe,
+        checklistScore: t.checklistScore,
+        tier: t.tier,
+        rulesFollowed: t.rulesFollowed,
+        mentalCategory: t.mentalCategory,
+        session: t.session,
+        duringJournal: t.Notes,
+        tags,
+      },
+      t.id || `demo-${idx + 1}`
+    )
+  })
 }

@@ -1,113 +1,80 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { H3Event } from 'h3'
 import handler from '../../../../server/api/trades/index.put'
-
-// Mock useRuntimeConfig
-vi.stubGlobal('useRuntimeConfig', vi.fn(() => ({
-  googleSpreadsheetId: process.env.GOOGLE_SPREADSHEET_ID || 'sheet-id-123'
-})))
-
-// Mock h3
-const { mockReadBody } = vi.hoisted(() => ({
-  mockReadBody: vi.fn()
-}))
+import { createTradeRepository } from '../../../../server/repositories/tradeRepository'
+import { InMemoryTradeAdapter } from '../../../../server/repositories/inMemoryTradeAdapter'
+import * as repoContext from '../../../../server/repositories/tradeRepositoryContext'
+import { readBody } from 'h3'
 
 vi.mock('h3', async (importOriginal) => {
-  const actual = await importOriginal()
+  const actual = await importOriginal<any>()
   return {
-    ...actual as any,
-    defineEventHandler: (handler: any) => handler,
-    readBody: mockReadBody
+    ...actual,
+    defineEventHandler: (fn: any) => fn,
+    readBody: vi.fn(),
   }
 })
 
-// Mock googleSheets utils
-const { mockValuesGet, mockValuesUpdate } = vi.hoisted(() => ({
-  mockValuesGet: vi.fn(),
-  mockValuesUpdate: vi.fn()
-}))
-
-vi.mock('../../../../server/utils/googleSheets', () => ({
-  getSheetsClient: vi.fn(() => ({
-    spreadsheets: {
-      values: {
-        get: mockValuesGet,
-        update: mockValuesUpdate
-      }
-    }
-  })),
-  findRowIndexById: vi.fn(async (client, spreadsheetId, id) => {
-      if (id === '2') return 3
-      return -1
-  }),
-  getColumnLetter: (i: number) => {
-      let letter = '';
-      while (i >= 0) {
-        letter = String.fromCharCode((i % 26) + 65) + letter;
-        i = Math.floor(i / 26) - 1;
-      }
-      return letter;
+vi.mock('../../../../server/repositories/tradeRepositoryContext', async (importOriginal) => {
+  const actual = await importOriginal<any>()
+  return {
+    ...actual,
+    resolveTradeRepository: vi.fn(),
   }
-}))
+})
 
 describe('PUT /api/trades', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    process.env.GOOGLE_SPREADSHEET_ID = 'test-sheet-id'
   })
 
-  it('updates an existing trade by ID', async () => {
-    // Mock getting headers
-    mockValuesGet.mockResolvedValueOnce({
-      data: { values: [['ID', 'Pair', 'Entry Price']] }
-    })
-    
-    // Mock getting ID column (to find row index)
-    mockValuesGet.mockResolvedValueOnce({
-      data: { values: [['ID'], ['1'], ['2']] } 
-    })
+  it('merges a partial update onto a Trade by ID and returns canonical Trade', async () => {
+    const adapter = new InMemoryTradeAdapter()
+    const repo = createTradeRepository(adapter)
+    await repo.create({ pair: 'ETH/USD', direction: 'Short', entryPrice: 3000 })
 
-    // Mock getting existing row data
-    mockValuesGet.mockResolvedValueOnce({
-      data: { values: [['2', 'ETH/USD', '50000']] }
+    vi.mocked(repoContext.resolveTradeRepository).mockResolvedValue({
+      repo,
+      isDemoOrGuest: false,
     })
 
-    const event = {
-      node: {
-        req: {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' }
-        }
-      },
-      _readBody: true // fake internal
-    } as unknown as H3Event
-
-    // Mock readBody
-    mockReadBody.mockResolvedValue({
-      ID: '2',
-      'Entry Price': 55000
+    vi.mocked(readBody).mockResolvedValue({
+      id: '1',
+      entryPrice: 3100,
+      status: 'Closed',
+      isChecklistValid: true,
     })
 
-    const result = await handler(event)
+    const result = await handler({} as any)
 
-    expect(result).toMatchObject({ success: true })
-    
-    // Verify update call
-    // Expect update to row 3 (header + index 1 + 1 for 1-based = 3)
-    // Wait, get values returns data. The first call gets headers. 
-    // The second call searches IDs. '1' is row 2, '2' is row 3.
-    expect(mockValuesUpdate).toHaveBeenCalledWith(expect.objectContaining({
-      spreadsheetId: 'test-sheet-id',
-      range: expect.stringContaining('Master!'), // Specific range logic to be determined
-      valueInputOption: 'USER_ENTERED'
-    }))
+    expect(result.success).toBe(true)
+    expect(result.trade).toMatchObject({
+      id: '1',
+      pair: 'ETH/USD',
+      direction: 'Short',
+      entryPrice: 3100,
+      status: 'Closed',
+    })
   })
 
-  it('throws error if ID not provided', async () => {
-    mockReadBody.mockResolvedValue({
-      Pair: 'BTC/USD'
-    })
+  it('throws 400 if ID is missing', async () => {
+    vi.mocked(readBody).mockResolvedValue({ pair: 'BTC/USD' })
 
-    await expect(handler({} as any)).rejects.toThrow('Trade ID is required')
+    await expect(handler({} as any)).rejects.toMatchObject({
+      statusCode: 400,
+      statusMessage: 'Trade ID is required for updates.',
+    })
+  })
+
+  it('maps TradeNotFoundError to HTTP 404', async () => {
+    const repo = createTradeRepository(new InMemoryTradeAdapter())
+    vi.mocked(repoContext.resolveTradeRepository).mockResolvedValue({
+      repo,
+      isDemoOrGuest: false,
+    })
+    vi.mocked(readBody).mockResolvedValue({ id: '999', status: 'Closed' })
+
+    await expect(handler({} as any)).rejects.toMatchObject({
+      statusCode: 404,
+    })
   })
 })

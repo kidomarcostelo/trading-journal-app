@@ -1,51 +1,62 @@
 import { defineEventHandler } from 'h3'
-import { getSettings } from '../../utils/settings'
+import { resolveSessionContext, rethrowSessionError } from '../../session/sessionContext'
 import { DEFAULT_MOCK_SETTINGS } from '../../utils/mockData'
+import { getSettings } from '../../utils/settings'
 
-export default defineEventHandler(async (event) => {
-  const config = typeof useRuntimeConfig === 'function' ? useRuntimeConfig() : ({} as any)
-  const session = typeof getUserSession === 'function' ? await getUserSession(event) : null
-  const isGuest = session?.user?.isGuest || session?.user?.email === 'guest@portfolio.demo'
-
-  if (config?.demoMode || isGuest) {
-    if (config?.demoSpreadsheetId) {
-      try {
-        const demoSettings = await getSettings(config.demoSpreadsheetId)
-        if (demoSettings && Object.keys(demoSettings).length > 0) {
-          if (!demoSettings.chip_layout) {
-            demoSettings.chip_layout = DEFAULT_MOCK_SETTINGS.chip_layout
-          }
-          if (!demoSettings.strategyChecklists) {
-            demoSettings.strategyChecklists = DEFAULT_MOCK_SETTINGS.strategyChecklists
-          }
-          return demoSettings
-        }
-      } catch (e) {
-        // Fallback to mock settings
-      }
-    }
-    return JSON.parse(JSON.stringify(DEFAULT_MOCK_SETTINGS))
-  }
-
-  const settings = await getSettings()
-  
-  // Ensure defaults exist for expected keys
+function withDefaultSettings(settings: Record<string, unknown>, fallbackLayout: unknown, fallbackChecklists: unknown) {
   if (!settings.chip_layout) {
-    settings.chip_layout = { panels: [] }
+    settings.chip_layout = fallbackLayout
   }
   if (!settings.strategyChecklists) {
-    // Migration fallback if old format exists
     if (settings.checklistRules || settings.tierThresholds) {
       settings.strategyChecklists = {
-        'Default': {
+        Default: {
           rules: settings.checklistRules || [],
-          tiers: settings.tierThresholds || []
-        }
+          tiers: settings.tierThresholds || [],
+        },
       }
     } else {
-      settings.strategyChecklists = {}
+      settings.strategyChecklists = fallbackChecklists
     }
   }
-  
   return settings
+}
+
+export default defineEventHandler(async (event) => {
+  try {
+    const ctx = await resolveSessionContext(event)
+
+    if (ctx.mode !== 'user') {
+      if (ctx.activeSpreadsheetId) {
+        try {
+          const client = await ctx.getGoogleSheetsClient()
+          const demoSettings = await getSettings(client, ctx.activeSpreadsheetId)
+          if (Object.keys(demoSettings).length > 0) {
+            return withDefaultSettings(
+              demoSettings,
+              DEFAULT_MOCK_SETTINGS.chip_layout,
+              DEFAULT_MOCK_SETTINGS.strategyChecklists
+            )
+          }
+        } catch {
+          // Fallback to mock settings below
+        }
+      }
+      return JSON.parse(JSON.stringify(DEFAULT_MOCK_SETTINGS))
+    }
+
+    const spreadsheetId = await ctx.resolveActiveSpreadsheetId()
+    if (!spreadsheetId) {
+      return {
+        chip_layout: { panels: [] },
+        strategyChecklists: {},
+      }
+    }
+
+    const client = await ctx.getGoogleSheetsClient()
+    const settings = await getSettings(client, spreadsheetId)
+    return withDefaultSettings(settings, { panels: [] }, {})
+  } catch (error: unknown) {
+    rethrowSessionError(error, 'Failed to load settings')
+  }
 })

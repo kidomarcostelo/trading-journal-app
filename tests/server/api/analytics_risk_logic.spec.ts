@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Trade } from '~/types'
+import { buildCreatedTrade } from '~/server/repositories/tradeSchema'
 
 // Define the functions to be tested before implementation.
 import { calculateRiskOfRuin, generateEquityCurve } from '~/server/api/analytics/risk.get'
@@ -31,9 +32,9 @@ describe('Analytics Risk Logic', () => {
 
     it('should accumulate equity based on trade pnl, sorting by date', () => {
       const trades: Trade[] = [
-        { id: '2', createdAt: '2023-01-02', date: '2023-01-02', pnl: -100, status: 'Closed' },
-        { id: '1', createdAt: '2023-01-01', date: '2023-01-01', pnl: 200, status: 'Closed' },
-        { id: '3', createdAt: '2023-01-03', date: '2023-01-03', pnl: 50, status: 'Open' }, // Open trades shouldn't affect equity normally unless mark to market
+        buildCreatedTrade({ createdAt: '2023-01-02', date: '2023-01-02', pnl: -100, status: 'Closed' }, '2'),
+        buildCreatedTrade({ createdAt: '2023-01-01', date: '2023-01-01', pnl: 200, status: 'Closed' }, '1'),
+        buildCreatedTrade({ createdAt: '2023-01-03', date: '2023-01-03', pnl: 50, status: 'Open' }, '3'), // Open trades shouldn't affect equity normally unless mark to market
       ]
       
       const curve = generateEquityCurve(trades, 1000)

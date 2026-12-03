@@ -1,53 +1,26 @@
 import { defineEventHandler, getQuery, createError } from 'h3'
-import { getSheetsClient, findRowIndexById, deleteRow } from '../../utils/googleSheets'
+import { resolveTradeRepository, rethrowTradeRouteError } from '../../repositories/tradeRepositoryContext'
 
-export default defineEventHandler(async (event) => {
+export default defineEventHandler(async (event): Promise<{ success: boolean }> => {
   try {
     const query = getQuery(event)
-    const tradeId = query.id as string
+    const tradeId = query.id ? String(query.id).trim() : ''
 
     if (!tradeId) {
       throw createError({
         statusCode: 400,
-        statusMessage: 'Trade ID is required for deletion.'
+        statusMessage: 'Trade ID is required for deletion.',
       })
     }
 
-    const config = typeof useRuntimeConfig === 'function' ? useRuntimeConfig() : ({} as any)
-    const session = typeof getUserSession === 'function' ? await getUserSession(event) : null
-    const isGuest = session?.user?.isGuest || session?.user?.email === 'guest@portfolio.demo'
-
-    if (config?.demoMode || isGuest) {
-      return { success: true }
-    }
-
-    const client = await getSheetsClient()
-    const spreadsheetId = config.googleSpreadsheetId
-
-    if (!spreadsheetId) {
-      throw createError({
-        statusCode: 500,
-        statusMessage: 'Google Spreadsheet ID is not configured.'
-      })
-    }
-
-    const sheetRowIndex = await findRowIndexById(client, spreadsheetId, tradeId)
-
-    if (sheetRowIndex === -1) {
-      throw createError({
-        statusCode: 404,
-        statusMessage: `Trade with ID ${tradeId} not found.`
-      })
-    }
-
-    await deleteRow(client, spreadsheetId, sheetRowIndex)
-
-    return { success: true }
-  } catch (error: any) {
-    console.error('[Trades DELETE API Error]:', error.message, error.stack)
-    throw createError({
-      statusCode: error.statusCode || 500,
-      statusMessage: error.statusMessage || `Failed to delete trade: ${error.message}`
+    const { repo } = await resolveTradeRepository(event, {
+      requireWritableSpreadsheet: true,
     })
+
+    await repo.delete(tradeId)
+    return { success: true }
+  } catch (error: unknown) {
+    console.error('[Trades DELETE API Error]:', error)
+    rethrowTradeRouteError(error, 'Failed to delete trade')
   }
 })
