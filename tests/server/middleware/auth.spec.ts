@@ -1,106 +1,64 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import authMiddleware from '../../../server/middleware/auth'
+import {
+  ForbiddenSessionError,
+  UnauthenticatedError,
+  resolveSessionContext,
+} from '../../../server/session/sessionContext'
 
-// Mock useRuntimeConfig
-vi.stubGlobal('useRuntimeConfig', vi.fn(() => ({
-  allowedEmail: process.env.ALLOWED_EMAIL
-})))
+const { sendRedirectMock } = vi.hoisted(() => {
+  const redirectMock = vi.fn((eventArg: unknown, path: string) => {
+    void eventArg
+    return { redirectedTo: path }
+  })
+  vi.stubGlobal('defineEventHandler', (fn: any) => fn)
+  return { sendRedirectMock: redirectMock }
+})
 
-// Mock sendRedirect and createError from h3
 vi.mock('h3', async (importOriginal) => {
-  const actual = await importOriginal() as any
+  const actual = await importOriginal<any>()
   return {
     ...actual,
-    createError: vi.fn((err) => err),
-    sendRedirect: vi.fn()
+    defineEventHandler: (fn: any) => fn,
+    sendRedirect: sendRedirectMock,
   }
 })
 
-import { createError, sendRedirect } from 'h3'
+vi.mock('../../../server/session/sessionContext', async (importOriginal) => {
+  const actual = await importOriginal<any>()
+  return {
+    ...actual,
+    resolveSessionContext: vi.fn(),
+  }
+})
 
-// Mock global getUserSession
-const getUserSession = vi.fn()
-vi.stubGlobal('getUserSession', getUserSession)
+import authMiddleware from '../../../server/middleware/auth'
 
-describe('Auth Middleware', () => {
+describe('server auth middleware', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    process.env.ALLOWED_EMAIL = 'allowed@example.com'
   })
 
-  it('allows access to login page without session', async () => {
-    const event = {
-      path: '/login'
-    } as any
-    
-    vi.mocked(getUserSession).mockResolvedValue({})
-    
-    await authMiddleware(event)
-    
-    expect(createError).not.toHaveBeenCalled()
+  it('skips public routes including /login, /api/auth/*, and /api/_auth/*', async () => {
+    for (const path of ['/login', '/api/auth/google', '/api/auth/guest', '/api/_auth/session']) {
+      await authMiddleware({ path } as any)
+    }
+    expect(resolveSessionContext).not.toHaveBeenCalled()
   })
 
-  it('allows access to public assets without session', async () => {
-    const event = {
-      path: '/_nuxt/some-asset.js'
-    } as any
-    
-    vi.mocked(getUserSession).mockResolvedValue({})
-    
-    await authMiddleware(event)
-    
-    expect(createError).not.toHaveBeenCalled()
+  it('redirects unauthenticated page requests to /login and throws 401 on API requests', async () => {
+    vi.mocked(resolveSessionContext).mockRejectedValue(new UnauthenticatedError())
+
+    const pageRes = await authMiddleware({ path: '/dashboard' } as any)
+    expect(pageRes).toEqual({ redirectedTo: '/login' })
+
+    await expect(authMiddleware({ path: '/api/trades' } as any)).rejects.toMatchObject({ statusCode: 401 })
   })
 
-  it('redirects to /login if no session and accessing protected page', async () => {
-    const event = {
-      path: '/'
-    } as any
-    
-    vi.mocked(getUserSession).mockResolvedValue({})
-    
-    await authMiddleware(event)
-    
-    expect(sendRedirect).toHaveBeenCalledWith(event, '/login')
-  })
+  it('maps ForbiddenSessionError from ALLOWED_EMAIL gate to 403 and allows resolved sessions through', async () => {
+    vi.mocked(resolveSessionContext).mockRejectedValueOnce(new ForbiddenSessionError())
+    await expect(authMiddleware({ path: '/dashboard' } as any)).rejects.toMatchObject({ statusCode: 403 })
 
-  it('throws 401 if no session and accessing protected API', async () => {
-    const event = {
-      path: '/api/trades'
-    } as any
-    
-    vi.mocked(getUserSession).mockResolvedValue({})
-    
-    await expect(authMiddleware(event)).rejects.toEqual(expect.objectContaining({
-      statusCode: 401
-    }))
-  })
-
-  it('throws 403 if authenticated email is not whitelisted', async () => {
-    const event = {
-      path: '/'
-    } as any
-    
-    vi.mocked(getUserSession).mockResolvedValue({
-      user: { email: 'hacker@example.com' }
-    } as any)
-    
-    await expect(authMiddleware(event)).rejects.toEqual(expect.objectContaining({
-      statusCode: 403
-    }))
-  })
-
-  it('allows access if email is whitelisted', async () => {
-    const event = {
-      path: '/'
-    } as any
-    
-    vi.mocked(getUserSession).mockResolvedValue({
-      user: { email: 'allowed@example.com' }
-    } as any)
-    
-    await authMiddleware(event)
-    
-    expect(createError).not.toHaveBeenCalled()
+    vi.mocked(resolveSessionContext).mockResolvedValueOnce({ mode: 'user' } as any)
+    await expect(authMiddleware({ path: '/dashboard' } as any)).resolves.toBeUndefined()
   })
 })

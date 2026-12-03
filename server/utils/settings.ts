@@ -1,20 +1,28 @@
-import { getSheetsClient } from './googleSheets'
+import type { SheetsClient } from '../repositories/googleSheetsTradeAdapter'
 
 export const SETTINGS_SHEET_NAME = 'Settings'
 
-async function ensureSettingsSheetExists(client: any, spreadsheetId: string) {
+type SettingsSheetsClient = SheetsClient & {
+  spreadsheets: {
+    batchUpdate(params: {
+      spreadsheetId: string
+      requestBody: {
+        requests: Array<unknown>
+      }
+    }): Promise<unknown>
+  }
+}
+
+async function ensureSettingsSheetExists(client: SheetsClient, spreadsheetId: string) {
   try {
-    const spreadsheet = await client.spreadsheets.get({
-      spreadsheetId,
-    })
-    
+    const spreadsheet = await client.spreadsheets.get({ spreadsheetId })
     const sheetExists = spreadsheet.data.sheets?.some(
-      (s: any) => s.properties.title === SETTINGS_SHEET_NAME
+      s => s.properties?.title === SETTINGS_SHEET_NAME
     )
 
     if (!sheetExists) {
       console.log(`[Settings] Creating missing sheet: ${SETTINGS_SHEET_NAME}`)
-      await client.spreadsheets.batchUpdate({
+      await (client as SettingsSheetsClient).spreadsheets.batchUpdate({
         spreadsheetId,
         requestBody: {
           requests: [
@@ -28,8 +36,7 @@ async function ensureSettingsSheetExists(client: any, spreadsheetId: string) {
           ],
         },
       })
-      
-      // Initialize with headers
+
       await client.spreadsheets.values.update({
         spreadsheetId,
         range: `${SETTINGS_SHEET_NAME}!A1:B1`,
@@ -39,24 +46,24 @@ async function ensureSettingsSheetExists(client: any, spreadsheetId: string) {
         },
       })
     }
-  } catch (error: any) {
-    console.error('[Settings] Error ensuring sheet exists:', error.message)
-    // If it's just a permission error or similar, we might still fail later
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Unknown error'
+    console.error('[Settings] Error ensuring sheet exists:', msg)
   }
 }
 
-export async function getSettings(customSpreadsheetId?: string) {
-  const client = await getSheetsClient()
-  const config = typeof useRuntimeConfig === 'function' ? useRuntimeConfig() : ({} as any)
-  const spreadsheetId = customSpreadsheetId || config?.googleSpreadsheetId
+function isMissingSettingsRange(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const record = error as { message?: unknown; code?: unknown; status?: unknown; statusCode?: unknown }
+  const code = record.code ?? record.status ?? record.statusCode
+  const msg = typeof record.message === 'string' ? record.message : ''
+  return code === 400 || msg.includes('Unable to parse range')
+}
 
-  if (!spreadsheetId) {
-    throw createError({
-        statusCode: 500,
-        statusMessage: 'Google Spreadsheet ID is not configured.'
-      })
-  }
-
+export async function getSettings(
+  client: SheetsClient,
+  spreadsheetId: string
+): Promise<Record<string, unknown>> {
   try {
     const response = await client.spreadsheets.values.get({
       spreadsheetId,
@@ -64,50 +71,40 @@ export async function getSettings(customSpreadsheetId?: string) {
     })
 
     const rows = response.data.values
-    if (!rows || rows.length <= 1) { // Empty or just header
+    if (!rows || rows.length <= 1) {
       return {}
     }
 
-    // Skip header row
-    const settings: Record<string, any> = {}
+    const settings: Record<string, unknown> = {}
     for (let i = 1; i < rows.length; i++) {
-      const [key, value] = rows[i]
-      if (key) {
-        try {
-          settings[key] = JSON.parse(value)
-        } catch (e) {
-          settings[key] = value // Fallback to raw string if not JSON
-        }
+      const [rawKey, rawValue] = rows[i]
+      const key = typeof rawKey === 'string' ? rawKey : String(rawKey ?? '')
+      if (!key) continue
+      const valStr = typeof rawValue === 'string' ? rawValue : String(rawValue ?? '')
+      try {
+        settings[key] = JSON.parse(valStr)
+      } catch {
+        settings[key] = rawValue
       }
     }
     return settings
-
-  } catch (error: any) {
-    // If sheet doesn't exist, return empty settings (or maybe create it?)
-    if (error.message.includes('Unable to parse range') || error.code === 400) {
-        console.warn(`[Settings] Sheet '${SETTINGS_SHEET_NAME}' not found. Returning empty settings.`)
-        return {}
+  } catch (error: unknown) {
+    if (isMissingSettingsRange(error)) {
+      console.warn(`[Settings] Sheet '${SETTINGS_SHEET_NAME}' not found. Returning empty settings.`)
+      return {}
     }
     throw error
   }
 }
 
-export async function saveSettings(key: string, value: any) {
-  const client = await getSheetsClient()
-  const config = useRuntimeConfig()
-  const spreadsheetId = config.googleSpreadsheetId
-
-  if (!spreadsheetId) {
-      throw createError({
-          statusCode: 500,
-          statusMessage: 'Google Spreadsheet ID is not configured.'
-        })
-  }
-
-  // 0. Ensure sheet exists
+export async function saveSettings(
+  client: SheetsClient,
+  spreadsheetId: string,
+  key: string,
+  value: unknown
+): Promise<void> {
   await ensureSettingsSheetExists(client, spreadsheetId)
 
-  // 1. Get current settings to find row index
   const response = await client.spreadsheets.values.get({
     spreadsheetId,
     range: `${SETTINGS_SHEET_NAME}!A:B`,
@@ -115,11 +112,9 @@ export async function saveSettings(key: string, value: any) {
 
   const rows = response.data.values || []
   let rowIndex = -1
-  
-  // Find key
   for (let i = 0; i < rows.length; i++) {
-    if (rows[i][0] === key) {
-      rowIndex = i + 1 // 1-based index
+    if (String(rows[i][0] ?? '') === key) {
+      rowIndex = i + 1
       break
     }
   }
@@ -127,24 +122,22 @@ export async function saveSettings(key: string, value: any) {
   const valueString = JSON.stringify(value)
 
   if (rowIndex !== -1) {
-    // Update existing row
     await client.spreadsheets.values.update({
       spreadsheetId,
       range: `${SETTINGS_SHEET_NAME}!B${rowIndex}`,
       valueInputOption: 'USER_ENTERED',
       requestBody: {
-        values: [[valueString]]
-      }
+        values: [[valueString]],
+      },
     })
   } else {
-    // Append new row
     await client.spreadsheets.values.append({
       spreadsheetId,
       range: `${SETTINGS_SHEET_NAME}!A:B`,
       valueInputOption: 'USER_ENTERED',
       requestBody: {
-        values: [[key, valueString]]
-      }
+        values: [[key, valueString]],
+      },
     })
   }
 }

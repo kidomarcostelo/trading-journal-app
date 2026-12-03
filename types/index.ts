@@ -92,3 +92,33 @@ export interface AppConfig {
   spreadsheetId: string
   chips: ChipCategory[]
 }
+
+export type SessionMode = 'demo' | 'guest' | 'user'
+
+export interface SessionUserProfile {
+  email: string
+  name?: string
+  picture?: string
+  isGuest: boolean
+}
+
+export interface JournalEntry {
+  id: string
+  title: string
+  lastOpenedAt: string
+}
+
+export interface JournalManifest {
+  activeJournalId: string | null
+  journals: JournalEntry[]
+}
+
+export interface ClientSessionContext {
+  mode: SessionMode
+  user: SessionUserProfile | null
+  activeSpreadsheetId: string | null
+  canPersist: boolean
+  canUploadMedia: boolean
+  needsReauth: boolean
+  needsJournalSetup: boolean
+}

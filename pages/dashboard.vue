@@ -19,14 +19,23 @@ import DeleteConfirmationModal from '~/components/ui/DeleteConfirmationModal.vue
 import FloatingChecklist from '~/components/FloatingChecklist.vue'
 import { useUI } from '~/composables/useUI'
 import { useSettings } from '~/composables/useSettings'
+import { useSessionContext } from '~/composables/useSessionContext'
 
 const { activeTab } = useUI()
 const { settings, fetchSettings, isLoading: isSettingsLoading } = useSettings()
+const {
+  selectedTradeId,
+  journalSwitchEpoch,
+  needsReauth,
+  needsJournalSetup,
+  reauthenticate,
+  loadSessionContext,
+  registerBeforeJournalSwitch,
+} = useSessionContext()
 const isCreatingTrade = ref(false)
-const selectedTradeId = ref<string | null>(null)
 
 onMounted(async () => {
-  await fetchSettings()
+  await Promise.all([loadSessionContext(), fetchSettings()])
 })
 
 // Deletion State
@@ -36,7 +45,7 @@ const tradeToDeleteId = ref<string | null>(null)
 
 // Fetch Trades & Config
 const { data: trades, refresh, pending } = await useFetch<Trade[]>('/api/trades')
-const { data: config } = await useFetch<ChipCategory[]>('/api/config')
+const { data: config, refresh: refreshConfig } = await useFetch<ChipCategory[]>('/api/config')
 
 // Unified Trade Logic
 import { useTrades } from '~/composables/useTrades'
@@ -126,6 +135,22 @@ const saveTrades = async (dirtyIds: Set<string>) => {
 }
 
 const { saveMode, isDirty, dirtyTradeIds, isLoading, trackChange, triggerSave, onNavigate } = useAutoSave(saveTrades)
+
+watch(() => journalSwitchEpoch.value, async () => {
+  if (trades?.value) trades.value = []
+  if (config?.value) config.value = []
+  checklistValidityByTrade.value = {}
+  dirtyTradeIds?.value?.clear?.()
+  selectedTradeId.value = null
+  isCreatingTrade.value = false
+  await Promise.all([
+    refresh?.(),
+    refreshConfig?.(),
+    fetchSettings?.(),
+  ])
+})
+
+let unregisterBeforeJournalSwitch: (() => void) | null = null
 
 const handleTradeUpdate = (fieldsToUpdate: TradePatch) => {
   if (!activeTrade.value || !trades.value) return
@@ -228,12 +253,27 @@ onMounted(() => {
   window.addEventListener('mousemove', doListResize)
   window.addEventListener('mouseup', stopListResize)
   durationInterval = setInterval(() => { now.value = Date.now() }, 60000)
+  unregisterBeforeJournalSwitch = registerBeforeJournalSwitch(async () => {
+    if (!isDirty.value) return true
+    if (saveMode.value === 'auto' || saveMode.value === 'navigation') {
+      await triggerSave()
+      return true
+    }
+    const discard = typeof window !== 'undefined' && typeof window.confirm === 'function'
+      ? window.confirm('You have unsaved changes in this Journal. Switch Journals and discard unsaved edits?')
+      : false
+    if (discard) {
+      dirtyTradeIds?.value?.clear?.()
+    }
+    return discard
+  })
 })
 
 onUnmounted(() => {
   window.removeEventListener('mousemove', doListResize)
   window.removeEventListener('mouseup', stopListResize)
   if (durationInterval) clearInterval(durationInterval)
+  unregisterBeforeJournalSwitch?.()
 })
 </script>
 
@@ -424,6 +464,24 @@ onUnmounted(() => {
         <div v-else-if="activeDetailTab === 'analytics'">
           <AnalyticsDashboard :trades="analyticsTrades" />
         </div>
+      </div>
+
+      <div v-else-if="needsReauth" class="p-8 max-w-2xl mx-auto text-center py-20 space-y-4">
+        <LayoutDashboard class="w-12 h-12 mx-auto text-amber-400/70" />
+        <h3 class="text-lg font-semibold text-terminal-highlight">Google Authentication Required</h3>
+        <p class="text-sm text-terminal-text/60">Your Google OAuth session expired or is missing required spreadsheet/Drive permissions.</p>
+        <button @click="reauthenticate" class="px-5 py-2.5 bg-terminal-accent text-terminal-black font-bold rounded-lg hover:bg-white transition-colors">
+          Re-authenticate with Google
+        </button>
+      </div>
+
+      <div v-else-if="needsJournalSetup" class="p-8 max-w-2xl mx-auto text-center py-20 space-y-4">
+        <LayoutDashboard class="w-12 h-12 mx-auto text-terminal-accent/60" />
+        <h3 class="text-lg font-semibold text-terminal-highlight">Connect or Create a Journal</h3>
+        <p class="text-sm text-terminal-text/60">No Google Sheet Journal is linked to your account yet.</p>
+        <NuxtLink to="/settings" class="inline-block px-5 py-2.5 bg-terminal-accent text-terminal-black font-bold rounded-lg hover:bg-white transition-colors">
+          Open Journal Settings
+        </NuxtLink>
       </div>
 
       <div v-else class="p-8 max-w-4xl mx-auto text-center py-20 text-terminal-text/40">

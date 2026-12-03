@@ -85,7 +85,7 @@ const exploreAsGuest = async () => {
 
         <div class="pt-6 border-t border-terminal-gray/50 text-center relative">
           <p class="text-[11px] text-terminal-text/40 leading-relaxed">
-            Click <strong>Explore Live Demo</strong> to test all features with pre-loaded mock data. Google Sign-in is restricted to the administrator.
+            Click <strong>Explore Live Demo</strong> to test all features with pre-loaded data, or <strong>Sign in with Google</strong> to connect your own Journals and Drive storage.
           </p>
         </div>
       </div>

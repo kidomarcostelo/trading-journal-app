@@ -1,18 +1,28 @@
 ﻿import { defineEventHandler } from 'h3'
-import { getSheetsClient } from '../../utils/googleSheets'
+import {
+  ForbiddenSessionError,
+  NoActiveJournalError,
+  resolveSessionContext,
+  rethrowSessionError,
+} from '../../session/sessionContext'
 import { seedSpreadsheet } from '../../utils/seeder'
 
 export default defineEventHandler(async (event) => {
-  const config = typeof useRuntimeConfig === 'function' ? useRuntimeConfig() : ({} as any)
-  const targetSpreadsheetId = config?.demoSpreadsheetId || config?.googleSpreadsheetId
-  if (!targetSpreadsheetId) {
-    return { success: false, message: 'No spreadsheet ID configured' }
-  }
   try {
-    const client = await getSheetsClient()
-    const success = await seedSpreadsheet(client, targetSpreadsheetId)
-    return { success, spreadsheetId: targetSpreadsheetId }
-  } catch (err: any) {
-    return { success: false, error: err.message }
+    const ctx = await resolveSessionContext(event)
+    if (!ctx.canPersist) {
+      throw new ForbiddenSessionError('Cannot seed live spreadsheets in demo or guest mode.')
+    }
+
+    const spreadsheetId = await ctx.resolveActiveSpreadsheetId()
+    if (!spreadsheetId) {
+      throw new NoActiveJournalError()
+    }
+
+    const client = await ctx.getGoogleSheetsClient()
+    const success = await seedSpreadsheet(client, spreadsheetId)
+    return { success, spreadsheetId }
+  } catch (error: unknown) {
+    rethrowSessionError(error, 'Failed to seed spreadsheet')
   }
 })

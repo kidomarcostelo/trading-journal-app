@@ -3,12 +3,14 @@ import { ref, watch, onMounted, computed } from 'vue'
 import { Plus, Trash2, Save, Loader2, AlertCircle, RefreshCw } from 'lucide-vue-next'
 import { useSettings } from '~/composables/useSettings'
 import { useToast } from '~/composables/useToast'
+import { useSessionContext } from '~/composables/useSessionContext'
 import type { ChecklistRule, TierThreshold, ChipCategory } from '~/types'
 
 const { strategyChecklists, isLoading, saveChecklistConfig } = useSettings()
 const { addToast } = useToast()
+const { journalSwitchEpoch } = useSessionContext()
 
-const { data: config, pending: configPending } = useFetch<ChipCategory[]>('/api/config')
+const { data: config, refresh: refreshConfig, pending: configPending } = useFetch<ChipCategory[]>('/api/config')
 
 const strategies = computed(() => {
   const strategyCat = config.value?.find(c => 
@@ -43,14 +45,27 @@ onMounted(() => {
   }
 })
 
-// Watch strategyChecklists globally just in case they load later
+// Watch strategyChecklists globally just in case they load later or reset on Journal switch
 watch(strategyChecklists, (newChecklists) => {
-  const config = newChecklists[selectedStrategy.value]
-  if (config) {
-    localRules.value = JSON.parse(JSON.stringify(config.rules || []))
-    localTiers.value = JSON.parse(JSON.stringify(config.tiers || []))
+  const checklist = newChecklists[selectedStrategy.value]
+  if (checklist) {
+    localRules.value = JSON.parse(JSON.stringify(checklist.rules || []))
+    localTiers.value = JSON.parse(JSON.stringify(checklist.tiers || []))
+  } else {
+    localRules.value = []
+    localTiers.value = []
   }
 }, { deep: true })
+
+watch(() => journalSwitchEpoch.value, async () => {
+  selectedStrategy.value = 'Default'
+  localRules.value = []
+  localTiers.value = []
+  if (config?.value) {
+    config.value = []
+  }
+  await refreshConfig?.()
+})
 
 
 const addRule = () => {

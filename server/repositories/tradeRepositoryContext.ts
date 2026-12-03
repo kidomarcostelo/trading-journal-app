@@ -1,9 +1,16 @@
 import { createError, type H3Event } from 'h3'
 import type { NewTradeInput, Trade, TradePatch } from '~/types'
-import { getColumnLetter, getSheetsClient } from '../utils/googleSheets'
+import { getColumnLetter } from '../utils/googleSheets'
 import { getMockTrades } from '../utils/mockData'
 import { seedSpreadsheet } from '../utils/seeder'
-import { GoogleSheetsTradeAdapter } from './googleSheetsTradeAdapter'
+import {
+  isSessionDomainError,
+  NoActiveJournalError,
+  resolveSessionContext,
+  rethrowSessionError,
+  type SessionContext,
+} from '../session/sessionContext'
+import { GoogleSheetsTradeAdapter, type SheetsClient } from './googleSheetsTradeAdapter'
 import { InMemoryTradeAdapter } from './inMemoryTradeAdapter'
 import { createTradeRepository, type TradeRepository, type TradeStorageAdapter } from './tradeRepository'
 import { applyTradePatch, buildCreatedTrade, DuplicateTradeIdError, TradeNotFoundError } from './tradeSchema'
@@ -23,16 +30,18 @@ export interface TradeRepositoryContext {
 }
 
 class DemoSandboxTradeAdapter implements TradeStorageAdapter {
-  private readonly demoSpreadsheetId?: string
+  private readonly getClient: () => Promise<SheetsClient>
+  private readonly demoSpreadsheetId: string | null
 
-  constructor(demoSpreadsheetId?: string) {
+  constructor(getClient: () => Promise<SheetsClient>, demoSpreadsheetId: string | null) {
+    this.getClient = getClient
     this.demoSpreadsheetId = demoSpreadsheetId
   }
 
   async list(): Promise<Trade[]> {
     if (this.demoSpreadsheetId) {
       try {
-        const client = await getSheetsClient()
+        const client = await this.getClient()
         const adapter = new GoogleSheetsTradeAdapter({
           client,
           spreadsheetId: this.demoSpreadsheetId,
@@ -93,11 +102,10 @@ class DemoSandboxTradeAdapter implements TradeStorageAdapter {
   }
 }
 
-async function registerPairInChips(spreadsheetId: string, pair: string): Promise<void> {
+async function registerPairInChips(client: SheetsClient, spreadsheetId: string, pair: string): Promise<void> {
   const normalizedPair = pair.trim()
   if (!normalizedPair) return
   try {
-    const client = await getSheetsClient()
     const chipsResponse = await client.spreadsheets.values.get({
       spreadsheetId,
       range: 'Chips!A:ZZ',
@@ -129,41 +137,33 @@ async function registerPairInChips(spreadsheetId: string, pair: string): Promise
 }
 
 /**
- * Resolve the active TradeRepository and write context for an incoming request.
+ * Resolve the TradeRepository from an already-resolved SessionContext (used by routes & internal workflows).
  */
-export async function resolveTradeRepository(
-  event: H3Event,
+export async function resolveTradeRepositoryForContext(
+  ctx: SessionContext,
   options: { requireWritableSpreadsheet?: boolean } = {}
 ): Promise<TradeRepositoryContext> {
-  const config = typeof useRuntimeConfig === 'function' ? useRuntimeConfig() : undefined
-  const session = typeof getUserSession === 'function' ? await getUserSession(event) : null
-  const sessionUser = session?.user as { isGuest?: boolean; email?: string } | undefined
-  const isDemoOrGuest = Boolean(
-    config?.demoMode || sessionUser?.isGuest || sessionUser?.email === 'guest@portfolio.demo'
-  )
-
-  if (isDemoOrGuest) {
+  if (ctx.mode !== 'user') {
     return {
-      repo: createTradeRepository(new DemoSandboxTradeAdapter(config?.demoSpreadsheetId)),
+      repo: createTradeRepository(
+        new DemoSandboxTradeAdapter(() => ctx.getGoogleSheetsClient(), ctx.activeSpreadsheetId)
+      ),
       isDemoOrGuest: true,
     }
   }
 
-  const spreadsheetId = config?.googleSpreadsheetId
+  const spreadsheetId = await ctx.resolveActiveSpreadsheetId()
   if (!spreadsheetId) {
     if (options.requireWritableSpreadsheet) {
-      throw createError({
-        statusCode: 500,
-        statusMessage: 'Google Spreadsheet ID is not configured.',
-      })
+      throw new NoActiveJournalError()
     }
     return {
-      repo: createTradeRepository(new InMemoryTradeAdapter(getMockTrades())),
+      repo: createTradeRepository(new InMemoryTradeAdapter([])),
       isDemoOrGuest: false,
     }
   }
 
-  const client = await getSheetsClient()
+  const client = await ctx.getGoogleSheetsClient()
   return {
     repo: createTradeRepository(
       new GoogleSheetsTradeAdapter({
@@ -173,12 +173,23 @@ export async function resolveTradeRepository(
       })
     ),
     isDemoOrGuest: false,
-    registerNewPair: (pair: string) => registerPairInChips(spreadsheetId, pair),
+    registerNewPair: (pair: string) => registerPairInChips(client, spreadsheetId, pair),
   }
 }
 
 /**
- * Translate repository domain errors (e.g. TradeNotFoundError -> 404, DuplicateTradeIdError -> 409)
+ * Resolve the active TradeRepository and write context for an incoming request.
+ */
+export async function resolveTradeRepository(
+  event: H3Event,
+  options: { requireWritableSpreadsheet?: boolean } = {}
+): Promise<TradeRepositoryContext> {
+  const ctx = await resolveSessionContext(event)
+  return resolveTradeRepositoryForContext(ctx, options)
+}
+
+/**
+ * Translate repository and session domain errors (`TradeNotFoundError` -> 404, `401`/`403`/`400`/`409`)
  * into H3 HTTP errors.
  */
 export function rethrowTradeRouteError(error: unknown, fallbackMessage: string): never {
@@ -188,18 +199,8 @@ export function rethrowTradeRouteError(error: unknown, fallbackMessage: string):
       statusMessage: error.message,
     })
   }
-  if (error && typeof error === 'object' && 'statusCode' in error && typeof (error as { statusCode?: unknown }).statusCode === 'number') {
-    const withStatus = error as { statusCode: number; statusMessage?: unknown; message?: unknown }
-    if ('statusMessage' in error) {
-      throw error
-    }
-    throw createError({
-      statusCode: withStatus.statusCode,
-      statusMessage: getErrorMessage(error),
-    })
+  if (isSessionDomainError(error)) {
+    rethrowSessionError(error, fallbackMessage)
   }
-  throw createError({
-    statusCode: 500,
-    statusMessage: `${fallbackMessage}: ${getErrorMessage(error)}`,
-  })
+  rethrowSessionError(error, fallbackMessage)
 }

@@ -37,11 +37,15 @@ export interface SheetsClient {
         valueRenderOption?: string
         majorDimension?: string
       }): Promise<{ data: { values?: unknown[][] | null } }>
+      clear?(params: {
+        spreadsheetId: string
+        range: string
+      }): Promise<unknown>
       update(params: {
         spreadsheetId: string
         range: string
         valueInputOption: string
-        requestBody: { values: string[][] }
+        requestBody: { majorDimension?: string; values: string[][] }
       }): Promise<unknown>
       batchUpdate(params: {
         spreadsheetId: string
