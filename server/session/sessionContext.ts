@@ -2,6 +2,7 @@ import { createError, type H3Event } from 'h3'
 import { google } from 'googleapis'
 import type { ClientSessionContext, JournalManifest, SessionMode, SessionUserProfile } from '~/types'
 import type { SheetsClient } from '../repositories/googleSheetsTradeAdapter'
+import type { DriveMediaClient } from '../media/driveMediaStore'
 import { getSheetsClient } from '../utils/googleSheets'
 import {
   createJournalManifestStore,
@@ -122,6 +123,7 @@ export interface SessionContext {
   toClientContext(): ClientSessionContext
   getGoogleAuthClient(): Promise<unknown>
   getGoogleSheetsClient(): Promise<SheetsClient>
+  getGoogleDriveClient?(): Promise<DriveMediaClient>
   getJournalManifestStore(): Promise<JournalManifestStore>
   resolveActiveSpreadsheetId(): Promise<string | null>
   setActiveSpreadsheetId(nextId: string | null): Promise<void>
@@ -134,6 +136,7 @@ export interface SessionContextDependencies<TAuthClient = unknown> {
   getServiceSheetsClient(): Promise<SheetsClient>
   createOAuthClient(creds: OAuthClientCredentials, config: SessionRuntimeConfig): TAuthClient
   createUserSheetsClient(auth: TAuthClient): SheetsClient
+  createUserDriveClient?(auth: TAuthClient): DriveMediaClient
   createUserManifestStore(auth: TAuthClient): JournalManifestStore
   refreshAccessToken(refreshToken: string, config: SessionRuntimeConfig): Promise<RefreshedGoogleTokens>
   now?: () => number
@@ -173,7 +176,7 @@ function getErrorMessage(error: unknown): string {
   return 'Unknown error'
 }
 
-function getGoogleHttpStatus(error: unknown): number | undefined {
+export function getGoogleHttpStatus(error: unknown): number | undefined {
   if (!error || typeof error !== 'object') return undefined
   const record = error as { statusCode?: unknown; status?: unknown; code?: unknown; response?: { status?: unknown } }
   if (typeof record.statusCode === 'number') return record.statusCode
@@ -339,6 +342,14 @@ export function createSessionContextResolver<TAuthClient = unknown>(
         return deps.createUserSheetsClient(auth)
       },
 
+      async getGoogleDriveClient(): Promise<DriveMediaClient> {
+        if (!deps.createUserDriveClient) {
+          throw new Error('Google Drive client factory is not configured.')
+        }
+        const auth = await ensureAuthClient()
+        return deps.createUserDriveClient(auth)
+      },
+
       async getJournalManifestStore(): Promise<JournalManifestStore> {
         const auth = await ensureAuthClient()
         return deps.createUserManifestStore(auth)
@@ -432,6 +443,10 @@ function createSandboxContext<TAuthClient>(
       return deps.getServiceSheetsClient()
     },
 
+    async getGoogleDriveClient(): Promise<never> {
+      throw new ForbiddenSessionError('Google Drive media access is unavailable in demo or guest mode.')
+    },
+
     async getJournalManifestStore(): Promise<never> {
       throw new ForbiddenSessionError('Journal manifests are unavailable in demo or guest mode.')
     },
@@ -504,6 +519,9 @@ const defaultResolver = createSessionContextResolver<OAuth2ClientInstance>({
   createOAuthClient: buildOAuth2Client,
   createUserSheetsClient(auth) {
     return google.sheets({ version: 'v4', auth })
+  },
+  createUserDriveClient(auth) {
+    return google.drive({ version: 'v3', auth }) as unknown as DriveMediaClient
   },
   createUserManifestStore(auth) {
     return createJournalManifestStore(new DriveAppDataManifestAdapter(google.drive({ version: 'v3', auth })))

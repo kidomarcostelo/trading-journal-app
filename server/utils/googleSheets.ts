@@ -1,66 +1,125 @@
 import { google } from 'googleapis'
+import type { SheetsClient } from '../repositories/googleSheetsTradeAdapter'
 
-export const getSheetsClient = async () => {
-  const config = useRuntimeConfig()
-  const serviceAccountEmail = config.googleServiceAccountEmail
-  let privateKey = config.googlePrivateKey
+export const GOOGLE_SHEETS_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'] as const
 
-  if (!serviceAccountEmail || !privateKey) {
-    const errorMsg = 'Google Service Account credentials are missing. Check GOOGLE_SERVICE_ACCOUNT_EMAIL and GOOGLE_PRIVATE_KEY environment variables.'
-    console.error(`[GoogleSheets] ${errorMsg}`)
-    throw new Error(errorMsg)
-  }
+export interface ServiceAccountCredentials {
+  clientEmail: string
+  privateKey: string
+}
 
-  // Robust Private Key Parsing:
-  privateKey = privateKey.trim()
-  
-  // Clean up quotes if wrapped
-  if (privateKey.startsWith('"') && privateKey.endsWith('"')) {
+export interface ServiceAccountCredentialSource {
+  email?: string
+  privateKey?: string
+  env?: Record<string, string | undefined>
+}
+
+/**
+ * Normalize raw Service Account PEM private keys across quoted strings,
+ * Base64-encoded secrets, literal `\n` escapes, and broken whitespace.
+ */
+export function normalizeServiceAccountPrivateKey(rawPrivateKey: string): string {
+  let privateKey = rawPrivateKey.trim()
+
+  if (
+    (privateKey.startsWith('"') && privateKey.endsWith('"')) ||
+    (privateKey.startsWith("'") && privateKey.endsWith("'"))
+  ) {
     privateKey = privateKey.slice(1, -1)
   }
 
-  // Check if the key is Base64 encoded (doesn't start with hyphen)
-  // If so, decode it first
   if (!privateKey.startsWith('-----')) {
     try {
       const decoded = Buffer.from(privateKey, 'base64').toString('utf-8')
       if (decoded.includes('-----BEGIN PRIVATE KEY-----')) {
         privateKey = decoded
       }
-    } catch (e) {
-      // Ignore error, assume it's just a malformed plain key if decode fails
+    } catch {
+      // Ignore malformed base64 and fall through to PEM normalization
     }
   }
 
   const header = '-----BEGIN PRIVATE KEY-----'
   const footer = '-----END PRIVATE KEY-----'
-  
+
   if (privateKey.includes(header) && privateKey.includes(footer)) {
-    // 1. Extract the content between header and footer
     const startIdx = privateKey.indexOf(header) + header.length
     const endIdx = privateKey.indexOf(footer)
-    let body = privateKey.substring(startIdx, endIdx)
-    
-    // 2. Nuclear Clean: Remove all literal "\n" strings, actual newlines, and all whitespace
-    // This makes the parser immune to how the secret is pasted (single line, multi-line, escaped, etc.)
-    body = body.replace(/\\n/g, '') // Remove backslash-n
-    body = body.replace(/\s/g, '')   // Remove all whitespace/newlines
-    
-    // 3. Reconstruct perfectly with real newlines
+    const body = privateKey
+      .substring(startIdx, endIdx)
+      .replace(/\\n/g, '')
+      .replace(/\s/g, '')
     privateKey = `${header}\n${body}\n${footer}`
   }
 
+  return privateKey
+}
+
+/**
+ * Resolve Service Account credentials from explicit values or standard / NUXT_ env vars.
+ */
+export function loadServiceAccountCredentials(
+  source: ServiceAccountCredentialSource = {}
+): ServiceAccountCredentials | null {
+  const env = source.env ?? process.env
+  const clientEmail = (
+    source.email ??
+    env.GOOGLE_SERVICE_ACCOUNT_EMAIL ??
+    env.NUXT_GOOGLE_SERVICE_ACCOUNT_EMAIL ??
+    ''
+  ).trim()
+  const rawPrivateKey =
+    source.privateKey ??
+    env.GOOGLE_PRIVATE_KEY ??
+    env.NUXT_GOOGLE_PRIVATE_KEY ??
+    ''
+
+  if (!clientEmail || !rawPrivateKey.trim()) {
+    return null
+  }
+
+  return {
+    clientEmail,
+    privateKey: normalizeServiceAccountPrivateKey(rawPrivateKey),
+  }
+}
+
+/**
+ * Instantiate an authenticated Google Sheets v4 client from Service Account credentials.
+ */
+export async function createServiceAccountSheetsClient(
+  credentials: ServiceAccountCredentials
+): Promise<SheetsClient> {
   const auth = new google.auth.GoogleAuth({
     credentials: {
-      client_email: serviceAccountEmail,
-      private_key: privateKey,
+      client_email: credentials.clientEmail,
+      private_key: credentials.privateKey,
     },
-    scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+    scopes: [...GOOGLE_SHEETS_SCOPES],
   })
 
   const authClient = await auth.getClient()
+  return google.sheets({
+    version: 'v4',
+    auth: authClient as Parameters<typeof google.sheets>[0]['auth'],
+  }) as unknown as SheetsClient
+}
 
-  return google.sheets({ version: 'v4', auth: authClient as any })
+export const getSheetsClient = async (): Promise<SheetsClient> => {
+  const config = useRuntimeConfig()
+  const credentials = loadServiceAccountCredentials({
+    email: config.googleServiceAccountEmail,
+    privateKey: config.googlePrivateKey,
+    env: {},
+  })
+
+  if (!credentials) {
+    const errorMsg = 'Google Service Account credentials are missing. Check GOOGLE_SERVICE_ACCOUNT_EMAIL and GOOGLE_PRIVATE_KEY environment variables.'
+    console.error(`[GoogleSheets] ${errorMsg}`)
+    throw new Error(errorMsg)
+  }
+
+  return createServiceAccountSheetsClient(credentials)
 }
 
 export function getColumnLetter(index: number): string {

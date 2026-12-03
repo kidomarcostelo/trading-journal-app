@@ -1,4 +1,5 @@
 import { defineEventHandler, readBody, createError } from 'h3'
+import { executeTradeMutationWithMediaCleanup } from '../../media/driveMediaStore'
 import { resolveTradeRepository, rethrowTradeRouteError } from '../../repositories/tradeRepositoryContext'
 import type { Trade, TradePatch } from '../../../types'
 
@@ -20,13 +21,21 @@ export default defineEventHandler(async (event): Promise<{ success: boolean; tra
       })
     }
 
-    const { repo } = await resolveTradeRepository(event, {
+    const { repo, getDriveMediaClient } = await resolveTradeRepository(event, {
       requireWritableSpreadsheet: true,
     })
 
     const patch: TradePatch & { id?: unknown } = { ...body }
     delete patch.id
-    const trade = await repo.update(tradeId, patch)
+
+    const trade = await executeTradeMutationWithMediaCleanup({
+      repo,
+      getDriveMediaClient,
+      targetTradeIds: [tradeId],
+      shouldCheckMedia: 'beforePictures' in patch || 'afterPictures' in patch,
+      mutate: () => repo.update(tradeId, patch),
+      extractUpdatedTrades: updated => [updated],
+    })
 
     return { success: true, trade }
   } catch (error: unknown) {

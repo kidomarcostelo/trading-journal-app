@@ -106,4 +106,22 @@ describe('useSettings Composable', () => {
       updateLayout(mockPanels)
       expect(settings.value).toEqual(mockPanels)
   })
+
+  it('normalizes legacy chip_ids panel entries to categories arrays on fetchSettings', async () => {
+    mockFetch.mockResolvedValue({
+      chip_layout: {
+        panels: [
+          { id: 'Strategies', title: 'Strategies', chip_ids: ['Strategies'] },
+        ],
+      },
+      strategyChecklists: {},
+    })
+
+    const { fetchSettings, settings } = useSettings()
+    await fetchSettings()
+
+    expect(settings.value.panels).toEqual([
+      { id: 'Strategies', title: 'Strategies', categories: ['Strategies'] },
+    ])
+  })
 })

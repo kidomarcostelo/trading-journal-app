@@ -1,4 +1,5 @@
 import { defineEventHandler, readBody, createError } from 'h3'
+import { executeTradeMutationWithMediaCleanup } from '../../media/driveMediaStore'
 import { resolveTradeRepository, rethrowTradeRouteError } from '../../repositories/tradeRepositoryContext'
 import type { Trade, TradePatch } from '../../../types'
 
@@ -29,11 +30,19 @@ export default defineEventHandler(async (event): Promise<{ success: boolean; cou
       validPatches.push({ ...item, id: trimmedId })
     }
 
-    const { repo } = await resolveTradeRepository(event, {
+    const { repo, getDriveMediaClient } = await resolveTradeRepository(event, {
       requireWritableSpreadsheet: true,
     })
 
-    const trades = await repo.updateMany(validPatches)
+    const trades = await executeTradeMutationWithMediaCleanup({
+      repo,
+      getDriveMediaClient,
+      targetTradeIds: validPatches.map(p => p.id),
+      shouldCheckMedia: validPatches.some(patch => 'beforePictures' in patch || 'afterPictures' in patch),
+      mutate: () => repo.updateMany(validPatches),
+      extractUpdatedTrades: updated => updated,
+    })
+
     return { success: true, count: trades.length, trades }
   } catch (error: unknown) {
     console.error('[Trades Batch PUT API Error]:', error)

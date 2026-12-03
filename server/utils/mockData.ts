@@ -27,10 +27,10 @@ export const DEFAULT_MOCK_CHIPS: ChipCategory[] = [
 export const DEFAULT_MOCK_SETTINGS = {
   chip_layout: {
     panels: [
-      { id: 'Strategies', title: 'Strategies', chip_ids: ['Strategies'] },
-      { id: 'Setups', title: 'Setups', chip_ids: ['Setups'] },
-      { id: 'Emotions', title: 'Emotions & Psychology', chip_ids: ['Emotions'] },
-      { id: 'Timeframe', title: 'Timeframe', chip_ids: ['Timeframe'] }
+      { id: 'Strategies', title: 'Strategies', categories: ['Strategies'] },
+      { id: 'Setups', title: 'Setups', categories: ['Setups'] },
+      { id: 'Emotions', title: 'Emotions & Psychology', categories: ['Emotions'] },
+      { id: 'Timeframe', title: 'Timeframe', categories: ['Timeframe'] }
     ]
   },
   strategyChecklists: {

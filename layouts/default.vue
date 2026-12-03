@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useUI } from '~/composables/useUI'
 import AppSidebar from '~/components/AppSidebar.vue'
+import JournalConnectModal from '~/components/JournalConnectModal.vue'
 import UiToastNotification from '~/components/ui/ToastNotification.vue'
 
 const { startSidebarResize, stopSidebarResize, handleSidebarResize } = useUI()
@@ -35,5 +36,8 @@ onUnmounted(() => {
 
     <!-- Global Notifications -->
     <UiToastNotification />
+
+    <!-- Connect / Create Journal Modal -->
+    <JournalConnectModal />
   </div>
 </template>

@@ -18,6 +18,7 @@ const {
   isSwitchingJournal,
   loadSessionContext,
   switchJournal,
+  openConnectModal,
   resetSessionContext,
   reauthenticate,
 } = useSessionContext()
@@ -97,9 +98,20 @@ const logout = async () => {
       </div>
 
       <div v-else-if="!isSidebarCollapsed && mode === 'user' && journals.length > 0" class="px-1 space-y-1">
-        <label class="block text-[10px] font-bold uppercase tracking-wider text-terminal-text/40 px-1">
-          Journal
-        </label>
+        <div class="flex items-center justify-between px-1">
+          <label class="block text-[10px] font-bold uppercase tracking-wider text-terminal-text/40">
+            Journal
+          </label>
+          <button
+            type="button"
+            data-testid="sidebar-connect-journal"
+            :disabled="!canPersist || isSwitchingJournal"
+            @click="openConnectModal('create')"
+            class="text-[10px] font-semibold text-terminal-accent hover:underline disabled:opacity-50"
+          >
+            + Connect
+          </button>
+        </div>
         <select
           data-testid="journal-switcher"
           :value="activeJournalId || ''"
@@ -114,9 +126,14 @@ const logout = async () => {
       </div>
 
       <div v-else-if="!isSidebarCollapsed && needsJournalSetup" class="px-2 py-1.5 rounded-lg bg-terminal-black border border-terminal-gray/70">
-        <NuxtLink to="/settings" class="block text-[11px] text-terminal-accent hover:underline font-medium">
+        <button
+          type="button"
+          data-testid="sidebar-setup-journal"
+          @click="openConnectModal('create')"
+          class="block w-full text-left text-[11px] text-terminal-accent hover:underline font-medium"
+        >
           Connect or Create a Journal
-        </NuxtLink>
+        </button>
       </div>
 
       <div v-if="!isSidebarCollapsed && isDemoOrGuest" class="px-2 py-1">

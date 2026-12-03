@@ -131,7 +131,7 @@ describe('useSessionContext composable', () => {
 
     // Guard returning true proceeds, switches Journal, and clears stale state
     const flushGuard = vi.fn().mockResolvedValue(true)
-    sessionCtx.registerBeforeJournalSwitch(flushGuard)
+    const unregisterFlush = sessionCtx.registerBeforeJournalSwitch(flushGuard)
     fetchMock.mockResolvedValueOnce({
       mode: 'user',
       activeJournalId: 'sheet-2',
@@ -153,5 +153,69 @@ describe('useSessionContext composable', () => {
     expect(sessionCtx.journalSwitchEpoch.value).toBe(initialEpoch + 1)
     expect(settingsApi.settings.value.panels).toEqual([])
     expect(settingsApi.strategyChecklists.value).toEqual({})
+    unregisterFlush()
+  })
+
+  it('provisions journals via attachJournal, initializeJournal, and createJournal and resets client state', async () => {
+    const sessionCtx = useSessionContext()
+    sessionCtx.sessionContext.value = {
+      mode: 'user',
+      user: { email: 'trader@gmail.com', isGuest: false },
+      activeSpreadsheetId: null,
+      canPersist: true,
+      canUploadMedia: true,
+      needsReauth: false,
+      needsJournalSetup: true,
+    }
+
+    fetchMock
+      .mockResolvedValueOnce({
+        mode: 'user',
+        activeJournalId: 'created-1',
+        journals: [{ id: 'created-1', title: 'New Futures', lastOpenedAt: '2026-12-03T13:00:00.000Z' }],
+      })
+      .mockResolvedValueOnce({
+        mode: 'user',
+        activeJournalId: 'init-1',
+        journals: [
+          { id: 'init-1', title: 'Clean Sheet', lastOpenedAt: '2026-12-03T13:05:00.000Z' },
+          { id: 'created-1', title: 'New Futures', lastOpenedAt: '2026-12-03T13:00:00.000Z' },
+        ],
+      })
+      .mockResolvedValueOnce({
+        mode: 'user',
+        activeJournalId: 'attached-1',
+        journals: [
+          { id: 'attached-1', title: 'Existing Sheet', lastOpenedAt: '2026-12-03T13:10:00.000Z' },
+        ],
+      })
+
+    const createdOk = await sessionCtx.createJournal('New Futures')
+    expect(createdOk).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith('/api/journals/create', {
+      method: 'POST',
+      body: { title: 'New Futures' },
+    })
+    expect(sessionCtx.activeJournalId.value).toBe('created-1')
+    expect(sessionCtx.needsJournalSetup.value).toBe(false)
+
+    const initOk = await sessionCtx.initializeJournal('https://docs.google.com/spreadsheets/d/init-1/edit', true)
+    expect(initOk).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith('/api/journals/initialize', {
+      method: 'POST',
+      body: {
+        sheetUrlOrId: 'https://docs.google.com/spreadsheets/d/init-1/edit',
+        forceOverwrite: true,
+      },
+    })
+    expect(sessionCtx.activeJournalId.value).toBe('init-1')
+
+    const attachOk = await sessionCtx.attachJournal('attached-1')
+    expect(attachOk).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith('/api/journals/attach', {
+      method: 'POST',
+      body: { sheetUrlOrId: 'attached-1' },
+    })
+    expect(sessionCtx.activeJournalId.value).toBe('attached-1')
   })
 })

@@ -27,7 +27,7 @@
           <div class="flex-1 relative border-r border-terminal-gray/30 group/before">
             <img
               v-if="trade.beforePictures?.length"
-              :src="trade.beforePictures[0]"
+              :src="resolveMediaPreviewUrl(trade.beforePictures[0])"
               class="w-full h-full object-cover opacity-90 group-hover/before:opacity-100 transition-opacity"
               alt="Before"
             />
@@ -40,7 +40,7 @@
           <div class="flex-1 relative group/after">
             <img
               v-if="trade.afterPictures?.length"
-              :src="trade.afterPictures[0]"
+              :src="resolveMediaPreviewUrl(trade.afterPictures[0])"
               class="w-full h-full object-cover opacity-90 group-hover/after:opacity-100 transition-opacity"
               alt="After"
             />
@@ -81,6 +81,7 @@ import { ref } from 'vue'
 import TradeCarouselModal from './TradeCarouselModal.vue'
 import type { Trade } from '~/types'
 import { getPnLClass } from '~/utils/tradeUpdates'
+import { resolveMediaPreviewUrl } from '~/utils/mediaUrls'
 
 defineProps<{
   trades: Partial<Trade>[]

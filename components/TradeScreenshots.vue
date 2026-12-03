@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Image as ImageIcon, ExternalLink, FileText, X } from 'lucide-vue-next'
+import { useScreenshotUpload } from '~/composables/useScreenshotUpload'
 import type { Trade, TradePatch } from '~/types'
+import { resolveMediaPreviewUrl, sanitizeSafeMediaUrl } from '~/utils/mediaUrls'
 
 const props = defineProps<{
   trade: Partial<Trade>
@@ -11,11 +13,22 @@ const emit = defineEmits<{
   (e: 'update', data: TradePatch): void
 }>()
 
+const {
+  canUploadMedia,
+  isUploading,
+  uploadError,
+  uploadFiles,
+  extractClipboardImageFiles,
+} = useScreenshotUpload()
+
 const newBeforeImage = ref('')
 const newAfterImage = ref('')
 const currentBeforeIndex = ref(0)
 const currentAfterIndex = ref(0)
 const fullscreenImage = ref<string | null>(null)
+const dragOverTarget = ref<'before' | 'after' | null>(null)
+const beforeFileInput = ref<HTMLInputElement | null>(null)
+const afterFileInput = ref<HTMLInputElement | null>(null)
 
 const form = ref<Partial<Trade>>({ ...props.trade })
 
@@ -37,24 +50,80 @@ const updateJournal = (key: 'beforeJournal' | 'duringJournal' | 'afterJournal', 
 const beforeImages = computed(() => props.trade.beforePictures || [])
 const afterImages = computed(() => props.trade.afterPictures || [])
 
+watch(() => beforeImages.value.length, (len) => {
+  if (len === 0) {
+    currentBeforeIndex.value = 0
+  } else if (currentBeforeIndex.value >= len) {
+    currentBeforeIndex.value = len - 1
+  }
+})
+
+watch(() => afterImages.value.length, (len) => {
+  if (len === 0) {
+    currentAfterIndex.value = 0
+  } else if (currentAfterIndex.value >= len) {
+    currentAfterIndex.value = len - 1
+  }
+})
+
+const appendImagesToTrade = (type: 'before' | 'after', urls: string[]) => {
+  if (urls.length === 0) return
+  const existing = type === 'before' ? beforeImages.value : afterImages.value
+  const merged = [...existing]
+  for (const url of urls) {
+    if (!merged.includes(url)) {
+      merged.push(url)
+    }
+  }
+  if (merged.length === existing.length) return
+
+  const field = type === 'before' ? 'beforePictures' : 'afterPictures'
+  form.value[field] = merged
+  emit('update', { [field]: merged })
+
+  if (type === 'before') {
+    currentBeforeIndex.value = merged.length - 1
+  } else {
+    currentAfterIndex.value = merged.length - 1
+  }
+}
+
 const addImage = (type: 'before' | 'after') => {
   const url = (type === 'before' ? newBeforeImage.value : newAfterImage.value).trim()
   if (!url) return
 
-  const currentImages = [...(type === 'before' ? beforeImages.value : afterImages.value)]
-  currentImages.push(url)
-
-  const field = type === 'before' ? 'beforePictures' : 'afterPictures'
-  form.value[field] = currentImages
-  emit('update', { [field]: currentImages })
-
+  appendImagesToTrade(type, [url])
   if (type === 'before') {
     newBeforeImage.value = ''
-    currentBeforeIndex.value = currentImages.length - 1
   } else {
     newAfterImage.value = ''
-    currentAfterIndex.value = currentImages.length - 1
   }
+}
+
+const handleFileUpload = async (files: FileList | File[] | null | undefined, type: 'before' | 'after') => {
+  if (isUploading.value) return
+  const urls = await uploadFiles(files, { tradeId: props.trade.id, kind: type })
+  appendImagesToTrade(type, urls)
+}
+
+const handleFileInputChange = (event: Event, type: 'before' | 'after') => {
+  const input = event.target as HTMLInputElement
+  void handleFileUpload(input.files, type)
+  input.value = ''
+}
+
+const handleDrop = (event: DragEvent, type: 'before' | 'after') => {
+  dragOverTarget.value = null
+  if (!canUploadMedia.value || isUploading.value) return
+  void handleFileUpload(event.dataTransfer?.files, type)
+}
+
+const handlePaste = (event: ClipboardEvent, type: 'before' | 'after') => {
+  const imageFiles = extractClipboardImageFiles(event.clipboardData)
+  if (imageFiles.length === 0 || !canUploadMedia.value || isUploading.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  void handleFileUpload(imageFiles, type)
 }
 
 const removeImage = (type: 'before' | 'after') => {
@@ -94,7 +163,10 @@ const prevImage = (type: 'before' | 'after') => {
 }
 
 const openOriginal = (url: string) => {
-  window.open(url, '_blank')
+  const safeUrl = sanitizeSafeMediaUrl(url)
+  if (safeUrl) {
+    window.open(safeUrl, '_blank', 'noopener,noreferrer')
+  }
 }
 </script>
 
@@ -113,14 +185,24 @@ const openOriginal = (url: string) => {
           </span>
         </div>
 
-        <div v-if="beforeImages.length > 0" class="relative group border border-terminal-gray rounded-lg overflow-hidden bg-terminal-black flex items-center justify-center min-h-[200px]">
-          <img
-            :key="beforeImages[currentBeforeIndex]"
-            :src="beforeImages[currentBeforeIndex]"
-            class="w-full h-auto block cursor-pointer"
-            alt="Before Setup"
-            @click="fullscreenImage = beforeImages[currentBeforeIndex]"
-          />
+        <div
+          data-testid="before-dropzone"
+          tabindex="0"
+          @dragover.prevent="canUploadMedia && (dragOverTarget = 'before')"
+          @dragleave="dragOverTarget = null"
+          @drop.prevent="handleDrop($event, 'before')"
+          @paste="handlePaste($event, 'before')"
+          class="space-y-3 rounded-lg transition-all outline-none"
+          :class="dragOverTarget === 'before' ? 'ring-2 ring-terminal-accent/60 bg-terminal-accent/5' : ''"
+        >
+          <div v-if="beforeImages.length > 0" class="relative group border border-terminal-gray rounded-lg overflow-hidden bg-terminal-black flex items-center justify-center min-h-[200px]">
+            <img
+              :key="beforeImages[currentBeforeIndex]"
+              :src="resolveMediaPreviewUrl(beforeImages[currentBeforeIndex])"
+              class="w-full h-auto block cursor-pointer"
+              alt="Before Setup"
+              @click="fullscreenImage = beforeImages[currentBeforeIndex]"
+            />
 
           <div v-if="beforeImages.length > 1" class="absolute inset-0 flex items-center justify-between p-2 pointer-events-none">
             <button
@@ -140,7 +222,7 @@ const openOriginal = (url: string) => {
 
           <div v-if="beforeImages.length > 1" class="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 p-1.5 bg-black/20 backdrop-blur-sm rounded-full opacity-0 group-hover:opacity-100 transition-opacity">
             <button
-              v-for="(_, i) in beforeImages"
+              v-for="(imgUrl, i) in beforeImages"
               :key="i"
               @click="currentBeforeIndex = i"
               class="w-1.5 h-1.5 rounded-full transition-all"
@@ -164,26 +246,50 @@ const openOriginal = (url: string) => {
               <X class="w-4 h-4" />
             </button>
           </div>
-        </div>
-        <div v-else class="h-48 border border-dashed border-terminal-gray rounded-lg flex flex-col items-center justify-center text-terminal-text/20">
-          <ImageIcon class="w-8 h-8 mb-2 opacity-50" />
-          <span class="text-[10px] uppercase font-medium">No Before Images</span>
-        </div>
+          </div>
+          <div v-else class="h-48 border border-dashed border-terminal-gray rounded-lg flex flex-col items-center justify-center text-terminal-text/30 px-4 text-center">
+            <ImageIcon class="w-8 h-8 mb-2 opacity-50" />
+            <span class="text-[10px] uppercase font-medium">No Before Images</span>
+            <span v-if="canUploadMedia" class="text-[10px] text-terminal-text/40 mt-1">Drop image here or press Ctrl+V to upload to Drive</span>
+          </div>
 
-        <div class="flex gap-2">
-          <input
-            v-model="newBeforeImage"
-            @keydown.enter.prevent="addImage('before')"
-            type="text"
-            placeholder="Paste image URL..."
-            class="flex-1 bg-terminal-black border border-terminal-gray rounded-md px-3 py-1.5 text-xs text-terminal-text focus:border-terminal-accent outline-none"
-          />
-          <button
-            @click="addImage('before')"
-            class="px-3 py-1.5 bg-terminal-gray/20 hover:bg-terminal-gray/40 border border-terminal-gray rounded-md text-xs font-medium text-terminal-highlight transition-colors"
-          >
-            Add
-          </button>
+          <div class="flex gap-2">
+            <input
+              v-model="newBeforeImage"
+              data-testid="before-url-input"
+              @keydown.enter.prevent="addImage('before')"
+              @paste.stop="handlePaste($event, 'before')"
+              type="text"
+              :placeholder="canUploadMedia ? 'Paste image URL or Ctrl+V image...' : 'Paste external image URL...'"
+              class="flex-1 bg-terminal-black border border-terminal-gray rounded-md px-3 py-1.5 text-xs text-terminal-text focus:border-terminal-accent outline-none"
+            />
+            <button
+              @click="addImage('before')"
+              class="px-3 py-1.5 bg-terminal-gray/20 hover:bg-terminal-gray/40 border border-terminal-gray rounded-md text-xs font-medium text-terminal-highlight transition-colors"
+            >
+              Add
+            </button>
+            <template v-if="canUploadMedia">
+              <input
+                ref="beforeFileInput"
+                data-testid="before-file-input"
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                class="hidden"
+                @change="handleFileInputChange($event, 'before')"
+              />
+              <button
+                type="button"
+                data-testid="before-upload-btn"
+                :disabled="isUploading"
+                @click="beforeFileInput?.click()"
+                class="px-3 py-1.5 bg-terminal-accent/15 hover:bg-terminal-accent/25 border border-terminal-accent/40 rounded-md text-xs font-semibold text-terminal-accent transition-colors disabled:opacity-50"
+              >
+                Upload
+              </button>
+            </template>
+          </div>
         </div>
 
         <!-- Before Journal -->
@@ -214,14 +320,24 @@ const openOriginal = (url: string) => {
           </span>
         </div>
 
-        <div v-if="afterImages.length > 0" class="relative group border border-terminal-gray rounded-lg overflow-hidden bg-terminal-black flex items-center justify-center min-h-[200px]">
-          <img
-            :key="afterImages[currentAfterIndex]"
-            :src="afterImages[currentAfterIndex]"
-            class="w-full h-auto block cursor-pointer"
-            alt="After Result"
-            @click="fullscreenImage = afterImages[currentAfterIndex]"
-          />
+        <div
+          data-testid="after-dropzone"
+          tabindex="0"
+          @dragover.prevent="canUploadMedia && (dragOverTarget = 'after')"
+          @dragleave="dragOverTarget = null"
+          @drop.prevent="handleDrop($event, 'after')"
+          @paste="handlePaste($event, 'after')"
+          class="space-y-3 rounded-lg transition-all outline-none"
+          :class="dragOverTarget === 'after' ? 'ring-2 ring-emerald-500/60 bg-emerald-500/5' : ''"
+        >
+          <div v-if="afterImages.length > 0" class="relative group border border-terminal-gray rounded-lg overflow-hidden bg-terminal-black flex items-center justify-center min-h-[200px]">
+            <img
+              :key="afterImages[currentAfterIndex]"
+              :src="resolveMediaPreviewUrl(afterImages[currentAfterIndex])"
+              class="w-full h-auto block cursor-pointer"
+              alt="After Result"
+              @click="fullscreenImage = afterImages[currentAfterIndex]"
+            />
 
           <div v-if="afterImages.length > 1" class="absolute inset-0 flex items-center justify-between p-2 pointer-events-none">
             <button
@@ -241,7 +357,7 @@ const openOriginal = (url: string) => {
 
           <div v-if="afterImages.length > 1" class="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 p-1.5 bg-black/20 backdrop-blur-sm rounded-full opacity-0 group-hover:opacity-100 transition-opacity">
             <button
-              v-for="(_, i) in afterImages"
+              v-for="(imgUrl, i) in afterImages"
               :key="i"
               @click="currentAfterIndex = i"
               class="w-1.5 h-1.5 rounded-full transition-all"
@@ -265,26 +381,50 @@ const openOriginal = (url: string) => {
               <X class="w-4 h-4" />
             </button>
           </div>
-        </div>
-        <div v-else class="h-48 border border-dashed border-terminal-gray rounded-lg flex flex-col items-center justify-center text-terminal-text/20">
-          <ImageIcon class="w-8 h-8 mb-2 opacity-50" />
-          <span class="text-[10px] uppercase font-medium">No After Images</span>
-        </div>
+          </div>
+          <div v-else class="h-48 border border-dashed border-terminal-gray rounded-lg flex flex-col items-center justify-center text-terminal-text/30 px-4 text-center">
+            <ImageIcon class="w-8 h-8 mb-2 opacity-50" />
+            <span class="text-[10px] uppercase font-medium">No After Images</span>
+            <span v-if="canUploadMedia" class="text-[10px] text-terminal-text/40 mt-1">Drop image here or press Ctrl+V to upload to Drive</span>
+          </div>
 
-        <div class="flex gap-2">
-          <input
-            v-model="newAfterImage"
-            @keydown.enter.prevent="addImage('after')"
-            type="text"
-            placeholder="Paste image URL..."
-            class="flex-1 bg-terminal-black border border-terminal-gray rounded-md px-3 py-1.5 text-xs text-terminal-text focus:border-terminal-accent outline-none"
-          />
-          <button
-            @click="addImage('after')"
-            class="px-3 py-1.5 bg-terminal-gray/20 hover:bg-terminal-gray/40 border border-terminal-gray rounded-md text-xs font-medium text-terminal-highlight transition-colors"
-          >
-            Add
-          </button>
+          <div class="flex gap-2">
+            <input
+              v-model="newAfterImage"
+              data-testid="after-url-input"
+              @keydown.enter.prevent="addImage('after')"
+              @paste.stop="handlePaste($event, 'after')"
+              type="text"
+              :placeholder="canUploadMedia ? 'Paste image URL or Ctrl+V image...' : 'Paste external image URL...'"
+              class="flex-1 bg-terminal-black border border-terminal-gray rounded-md px-3 py-1.5 text-xs text-terminal-text focus:border-terminal-accent outline-none"
+            />
+            <button
+              @click="addImage('after')"
+              class="px-3 py-1.5 bg-terminal-gray/20 hover:bg-terminal-gray/40 border border-terminal-gray rounded-md text-xs font-medium text-terminal-highlight transition-colors"
+            >
+              Add
+            </button>
+            <template v-if="canUploadMedia">
+              <input
+                ref="afterFileInput"
+                data-testid="after-file-input"
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                class="hidden"
+                @change="handleFileInputChange($event, 'after')"
+              />
+              <button
+                type="button"
+                data-testid="after-upload-btn"
+                :disabled="isUploading"
+                @click="afterFileInput?.click()"
+                class="px-3 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 rounded-md text-xs font-semibold text-emerald-400 transition-colors disabled:opacity-50"
+              >
+                Upload
+              </button>
+            </template>
+          </div>
         </div>
 
         <!-- After Journal -->
@@ -302,6 +442,13 @@ const openOriginal = (url: string) => {
           ></textarea>
         </div>
       </div>
+    </div>
+
+    <div v-if="uploadError" class="text-xs text-rose-400 font-medium">
+      {{ uploadError }}
+    </div>
+    <div v-else-if="!canUploadMedia" class="text-[11px] text-terminal-text/50">
+      Drive upload is disabled in Demo/Guest mode — paste external image URLs above.
     </div>
 
     <!-- During Journal (Full Width) -->
@@ -327,7 +474,7 @@ const openOriginal = (url: string) => {
       class="fixed inset-0 z-30 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-8 cursor-zoom-out"
       @click="fullscreenImage = null"
     >
-      <img :src="fullscreenImage" class="max-w-full max-h-full object-contain rounded-lg shadow-2xl" />
+      <img :src="resolveMediaPreviewUrl(fullscreenImage)" class="max-w-full max-h-full object-contain rounded-lg shadow-2xl" />
       <button
         class="absolute top-6 right-6 p-2 bg-white/10 hover:bg-white/20 rounded-full text-white transition-colors"
         @click.stop="fullscreenImage = null"

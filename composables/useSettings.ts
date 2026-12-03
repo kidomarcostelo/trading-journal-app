@@ -30,7 +30,21 @@ export const useSettings = () => {
           if (layoutData.psychology) migratedPanels.push({ id: 'psychology-' + Date.now(), title: 'Psychology', categories: layoutData.psychology })
           settings.value = { panels: migratedPanels, visibleTradeFormChips: layoutData.visibleTradeFormChips || defaultChips }
         } else {
-          settings.value = layoutData.panels ? { ...layoutData, visibleTradeFormChips: layoutData.visibleTradeFormChips || defaultChips } : { panels: [], visibleTradeFormChips: defaultChips }
+          const normalizedPanels = Array.isArray(layoutData.panels)
+            ? layoutData.panels.map((panel: { id: string; title: string; categories?: unknown; chip_ids?: unknown }) => ({
+                id: panel.id,
+                title: panel.title,
+                categories: Array.isArray(panel.categories)
+                  ? panel.categories
+                  : Array.isArray(panel.chip_ids)
+                    ? panel.chip_ids
+                    : [],
+              }))
+            : []
+          settings.value = {
+            panels: normalizedPanels,
+            visibleTradeFormChips: layoutData.visibleTradeFormChips || defaultChips,
+          }
         }
         
         if (data.strategyChecklists) {

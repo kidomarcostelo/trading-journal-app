@@ -3,6 +3,7 @@ import type { NewTradeInput, Trade, TradePatch } from '~/types'
 import { getColumnLetter } from '../utils/googleSheets'
 import { getMockTrades } from '../utils/mockData'
 import { seedSpreadsheet } from '../utils/seeder'
+import type { DriveMediaClient } from '../media/driveMediaStore'
 import {
   isSessionDomainError,
   NoActiveJournalError,
@@ -27,6 +28,7 @@ export interface TradeRepositoryContext {
   repo: TradeRepository
   isDemoOrGuest: boolean
   registerNewPair?: (pair: string) => Promise<void>
+  getDriveMediaClient?: () => Promise<DriveMediaClient>
 }
 
 class DemoSandboxTradeAdapter implements TradeStorageAdapter {
@@ -164,6 +166,7 @@ export async function resolveTradeRepositoryForContext(
   }
 
   const client = await ctx.getGoogleSheetsClient()
+  const getDriveClient = ctx.getGoogleDriveClient
   return {
     repo: createTradeRepository(
       new GoogleSheetsTradeAdapter({
@@ -174,6 +177,7 @@ export async function resolveTradeRepositoryForContext(
     ),
     isDemoOrGuest: false,
     registerNewPair: (pair: string) => registerPairInChips(client, spreadsheetId, pair),
+    getDriveMediaClient: getDriveClient ? () => getDriveClient() : undefined,
   }
 }
 
@@ -198,9 +202,6 @@ export function rethrowTradeRouteError(error: unknown, fallbackMessage: string):
       statusCode: error.statusCode,
       statusMessage: error.message,
     })
-  }
-  if (isSessionDomainError(error)) {
-    rethrowSessionError(error, fallbackMessage)
   }
   rethrowSessionError(error, fallbackMessage)
 }

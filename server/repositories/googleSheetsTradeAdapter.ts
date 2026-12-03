@@ -18,14 +18,29 @@ import {
 export interface SheetsClient {
   spreadsheets: {
     get(params: { spreadsheetId: string }): Promise<{
-      data: { sheets?: Array<{ properties?: { title?: string | null; sheetId?: number | null } | null }> | null }
+      data: {
+        properties?: { title?: string | null } | null
+        sheets?: Array<{ properties?: { title?: string | null; sheetId?: number | null } | null }> | null
+      }
+    }>
+    create?(params: {
+      requestBody: { properties: { title: string } }
+    }): Promise<{
+      data: {
+        spreadsheetId?: string | null
+        properties?: { title?: string | null } | null
+        sheets?: Array<{ properties?: { title?: string | null; sheetId?: number | null } | null }> | null
+      }
     }>
     batchUpdate(params: {
       spreadsheetId: string
       requestBody: {
         requests: Array<{
-          deleteDimension: {
+          deleteDimension?: {
             range: { sheetId: number | null | undefined; dimension: string; startIndex: number; endIndex: number }
+          }
+          addSheet?: {
+            properties: { title: string }
           }
         }>
       }

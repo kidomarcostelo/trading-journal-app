@@ -23,9 +23,18 @@ vi.mock('../../../../server/utils/seeder', () => ({
   seedSpreadsheet: vi.fn().mockResolvedValue(true),
 }))
 
+vi.stubGlobal('useRuntimeConfig', vi.fn(() => ({
+  allowedEmail: 'admin@gmail.com',
+  demoSpreadsheetId: 'demo-sheet-1',
+} as unknown as ReturnType<typeof useRuntimeConfig>)))
+
 describe('POST /api/trades/seed', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(useRuntimeConfig).mockReturnValue({
+      allowedEmail: 'admin@gmail.com',
+      demoSpreadsheetId: 'demo-sheet-1',
+    } as unknown as ReturnType<typeof useRuntimeConfig>)
   })
 
   it('blocks seeding in guest or demo mode with 403', async () => {
@@ -48,11 +57,36 @@ describe('POST /api/trades/seed', () => {
     expect(seederMod.seedSpreadsheet).not.toHaveBeenCalled()
   })
 
-  it('seeds the user active Journal using the user OAuth Sheets client', async () => {
-    const fakeClient = { kind: 'user-oauth-sheets' }
+  it('blocks non-admin user sessions with 403 so regular users cannot overwrite sheets with dummy trades', async () => {
+    vi.mocked(useRuntimeConfig).mockReturnValue({
+      allowedEmail: '',
+      demoSpreadsheetId: 'demo-sheet-1',
+    } as unknown as ReturnType<typeof useRuntimeConfig>)
+
     vi.mocked(sessionContextMod.resolveSessionContext).mockResolvedValue({
       mode: 'user',
       user: { email: 'trader@gmail.com', isGuest: false },
+      activeSpreadsheetId: 'user-sheet-1',
+      canPersist: true,
+      canUploadMedia: true,
+      needsReauth: false,
+      toClientContext: vi.fn(),
+      getGoogleAuthClient: vi.fn(),
+      getGoogleSheetsClient: vi.fn(),
+      getJournalManifestStore: vi.fn(),
+      resolveActiveSpreadsheetId: async () => 'user-sheet-1',
+      setActiveSpreadsheetId: vi.fn(),
+    })
+
+    await expect(handler({} as any)).rejects.toMatchObject({ statusCode: 403 })
+    expect(seederMod.seedSpreadsheet).not.toHaveBeenCalled()
+  })
+
+  it('seeds the active Journal when invoked by an authorized allowlisted admin user', async () => {
+    const fakeClient = { kind: 'user-oauth-sheets' }
+    vi.mocked(sessionContextMod.resolveSessionContext).mockResolvedValue({
+      mode: 'user',
+      user: { email: 'admin@gmail.com', isGuest: false },
       activeSpreadsheetId: 'user-sheet-1',
       canPersist: true,
       canUploadMedia: true,

@@ -1,4 +1,5 @@
 import { defineEventHandler, getQuery, createError } from 'h3'
+import { executeTradeMutationWithMediaCleanup } from '../../media/driveMediaStore'
 import { resolveTradeRepository, rethrowTradeRouteError } from '../../repositories/tradeRepositoryContext'
 
 export default defineEventHandler(async (event): Promise<{ success: boolean }> => {
@@ -13,11 +14,19 @@ export default defineEventHandler(async (event): Promise<{ success: boolean }> =
       })
     }
 
-    const { repo } = await resolveTradeRepository(event, {
+    const { repo, getDriveMediaClient } = await resolveTradeRepository(event, {
       requireWritableSpreadsheet: true,
     })
 
-    await repo.delete(tradeId)
+    await executeTradeMutationWithMediaCleanup({
+      repo,
+      getDriveMediaClient,
+      targetTradeIds: [tradeId],
+      shouldCheckMedia: true,
+      mutate: () => repo.delete(tradeId),
+      extractUpdatedTrades: () => [],
+    })
+
     return { success: true }
   } catch (error: unknown) {
     console.error('[Trades DELETE API Error]:', error)

@@ -1,21 +1,15 @@
 import { computed } from 'vue'
 import type { ClientSessionContext, JournalEntry, JournalManifest, SessionMode } from '~/types'
+import { getHttpErrorStatus } from '~/utils/httpErrors'
 import { useSafeState } from '~/utils/nuxtState'
 import { useSettings } from './useSettings'
+
+export type JournalProvisioningTab = 'create' | 'initialize' | 'attach'
 
 type BeforeJournalSwitchGuard = () => Promise<boolean> | boolean
 
 let beforeSwitchGuard: BeforeJournalSwitchGuard | null = null
 let inFlightLoad: Promise<void> | null = null
-
-function getHttpStatusCode(error: unknown): number | undefined {
-  if (!error || typeof error !== 'object') return undefined
-  const record = error as { statusCode?: unknown; status?: unknown; response?: { status?: unknown } }
-  if (typeof record.statusCode === 'number') return record.statusCode
-  if (typeof record.status === 'number') return record.status
-  if (record.response && typeof record.response.status === 'number') return record.response.status
-  return undefined
-}
 
 export const useSessionContext = () => {
   const sessionContext = useSafeState<ClientSessionContext | null>('session-context', () => null)
@@ -25,6 +19,8 @@ export const useSessionContext = () => {
   const journalSwitchEpoch = useSafeState<number>('journal-switch-epoch', () => 0)
   const isSwitchingJournal = useSafeState<boolean>('journal-switching', () => false)
   const hasLoaded = useSafeState<boolean>('session-context-loaded', () => false)
+  const isConnectModalOpen = useSafeState<boolean>('journal-connect-modal-open', () => false)
+  const connectModalTab = useSafeState<JournalProvisioningTab>('journal-connect-modal-tab', () => 'create')
 
   const sessionComposable = typeof useUserSession === 'function' ? useUserSession() : null
 
@@ -39,6 +35,7 @@ export const useSessionContext = () => {
 
   const isDemoOrGuest = computed(() => mode.value === 'demo' || mode.value === 'guest')
   const canPersist = computed(() => sessionContext.value?.canPersist ?? !isDemoOrGuest.value)
+  const canUploadMedia = computed(() => sessionContext.value?.canUploadMedia ?? !isDemoOrGuest.value)
   const needsReauth = computed(() => sessionContext.value?.needsReauth ?? false)
   const needsJournalSetup = computed(() => sessionContext.value?.needsJournalSetup ?? false)
   const activeJournal = computed(() => journals.value.find(j => j.id === activeJournalId.value) ?? null)
@@ -91,7 +88,7 @@ export const useSessionContext = () => {
         applyManifest(manifest)
         hasLoaded.value = true
       } catch (error: unknown) {
-        if (getHttpStatusCode(error) === 401) {
+        if (getHttpErrorStatus(error) === 401) {
           markReauthRequired()
           hasLoaded.value = true
         }
@@ -142,7 +139,7 @@ export const useSessionContext = () => {
       }
       return true
     } catch (error: unknown) {
-      if (getHttpStatusCode(error) === 401) {
+      if (getHttpErrorStatus(error) === 401) {
         markReauthRequired()
       }
       throw error
@@ -172,11 +169,53 @@ export const useSessionContext = () => {
     )
   }
 
+  const openConnectModal = (tab: JournalProvisioningTab = 'create') => {
+    connectModalTab.value = tab
+    isConnectModalOpen.value = true
+  }
+
+  const closeConnectModal = () => {
+    isConnectModalOpen.value = false
+  }
+
+  const attachJournal = async (sheetUrlOrId: string): Promise<boolean> => {
+    if (!canPersist.value) return false
+    return mutateManifest(Boolean(activeJournalId.value), true, () =>
+      $fetch<JournalManifest & { mode: SessionMode }>('/api/journals/attach', {
+        method: 'POST',
+        body: { sheetUrlOrId },
+      })
+    )
+  }
+
+  const initializeJournal = async (sheetUrlOrId: string, forceOverwrite = false): Promise<boolean> => {
+    if (!canPersist.value) return false
+    return mutateManifest(Boolean(activeJournalId.value), true, () =>
+      $fetch<JournalManifest & { mode: SessionMode }>('/api/journals/initialize', {
+        method: 'POST',
+        body: { sheetUrlOrId, forceOverwrite },
+      })
+    )
+  }
+
+  const createJournal = async (title: string): Promise<boolean> => {
+    if (!canPersist.value) return false
+    return mutateManifest(Boolean(activeJournalId.value), true, () =>
+      $fetch<JournalManifest & { mode: SessionMode }>('/api/journals/create', {
+        method: 'POST',
+        body: { title },
+      })
+    )
+  }
+
   const resetSessionContext = () => {
+    beforeSwitchGuard = null
+    inFlightLoad = null
     sessionContext.value = null
     journals.value = []
     activeJournalId.value = null
     hasLoaded.value = false
+    isConnectModalOpen.value = false
     resetCachedClientState()
   }
 
@@ -197,12 +236,21 @@ export const useSessionContext = () => {
     mode,
     isDemoOrGuest,
     canPersist,
+    canUploadMedia,
     needsReauth,
     needsJournalSetup,
+    isConnectModalOpen,
+    connectModalTab,
     loadSessionContext,
     registerBeforeJournalSwitch,
     switchJournal,
     unlinkJournal,
+    attachJournal,
+    initializeJournal,
+    createJournal,
+    openConnectModal,
+    closeConnectModal,
+    markReauthRequired,
     resetSessionContext,
     reauthenticate,
   }

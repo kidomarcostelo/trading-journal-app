@@ -183,5 +183,25 @@ describe('AppSidebar', () => {
     await flushPromises()
     expect((switcher.element as HTMLSelectElement).value).toBe('sheet-2')
     abortUnreg()
+
+    // + Connect opens Connect/Create modal
+    await wrapper.find('[data-testid="sidebar-connect-journal"]').trigger('click')
+    expect(useSessionContext().isConnectModalOpen.value).toBe(true)
+    useSessionContext().closeConnectModal()
+
+    // When needsJournalSetup is true, sidebar shows setup trigger button
+    sessionContext.value = {
+      ...sessionContext.value!,
+      activeSpreadsheetId: null,
+      needsJournalSetup: true,
+    }
+    journals.value = []
+    activeJournalId.value = null
+    await flushPromises()
+
+    const setupBtn = wrapper.find('[data-testid="sidebar-setup-journal"]')
+    expect(setupBtn.exists()).toBe(true)
+    await setupBtn.trigger('click')
+    expect(useSessionContext().isConnectModalOpen.value).toBe(true)
   })
 })

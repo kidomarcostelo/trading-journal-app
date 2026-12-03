@@ -11,7 +11,7 @@ import { useTrades } from '~/composables/useTrades'
 import { useSessionContext } from '~/composables/useSessionContext'
 
 const { data: trades, refresh, pending } = useFetch<Trade[]>('/api/trades')
-const { journalSwitchEpoch, needsReauth, needsJournalSetup, reauthenticate, loadSessionContext } = useSessionContext()
+const { journalSwitchEpoch, needsReauth, needsJournalSetup, reauthenticate, openConnectModal, loadSessionContext } = useSessionContext()
 
 const activeTab = ref<'overview' | 'pair'>('overview')
 const selectedPair = ref<string>('')
@@ -154,11 +154,31 @@ const selectedPairTrades = computed(() => {
           Re-authenticate
         </button>
       </div>
-      <div v-else-if="needsJournalSetup" class="mb-8 p-4 rounded-xl bg-terminal-black/40 border border-terminal-gray flex items-center justify-between gap-4">
-        <span class="text-sm text-terminal-text/70">No Journal connected yet. Connect or create a Journal in Settings to see analytics.</span>
-        <NuxtLink to="/settings" class="px-4 py-1.5 bg-terminal-accent text-terminal-black rounded-lg text-xs font-bold">
-          Open Settings
-        </NuxtLink>
+      <div v-else-if="needsJournalSetup" class="mb-8 p-4 rounded-xl bg-terminal-black/40 border border-terminal-gray flex flex-wrap items-center justify-between gap-4">
+        <span class="text-sm text-terminal-text/70">Connect or Create a Journal to load analytics from your Google Sheet.</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            @click="openConnectModal('create')"
+            class="px-4 py-1.5 bg-terminal-accent text-terminal-black rounded-lg text-xs font-bold hover:bg-white transition-colors"
+          >
+            Create New Journal
+          </button>
+          <button
+            type="button"
+            @click="openConnectModal('initialize')"
+            class="px-3 py-1.5 bg-terminal-black border border-terminal-gray text-terminal-highlight rounded-lg text-xs font-semibold hover:border-terminal-accent transition-colors"
+          >
+            Initialize Sheet Link
+          </button>
+          <button
+            type="button"
+            @click="openConnectModal('attach')"
+            class="px-3 py-1.5 bg-terminal-black border border-terminal-gray text-terminal-highlight rounded-lg text-xs font-semibold hover:border-terminal-accent transition-colors"
+          >
+            Attach Existing Link
+          </button>
+        </div>
       </div>
 
       <!-- Tabs -->

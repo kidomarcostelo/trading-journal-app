@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { X, ChevronLeft, ChevronRight, Image as ImageIcon } from 'lucide-vue-next'
 import type { Trade } from '~/types'
 import { getPnLClass } from '~/utils/tradeUpdates'
+import { resolveMediaPreviewUrl } from '~/utils/mediaUrls'
 
 const props = defineProps<{
   trades: Partial<Trade>[]
@@ -45,9 +46,10 @@ const activeImage = computed(() => {
   const before = currentTrade.value.beforePictures || []
   const after = currentTrade.value.afterPictures || []
 
-  if (imageMode.value === 'before' && before.length > 0) return before[0]
-  if (imageMode.value === 'after' && after.length > 0) return after[0]
-  return before[0] || after[0] || null
+  if (imageMode.value === 'before' && before.length > 0) return resolveMediaPreviewUrl(before[0])
+  if (imageMode.value === 'after' && after.length > 0) return resolveMediaPreviewUrl(after[0])
+  const fallback = before[0] || after[0]
+  return fallback ? resolveMediaPreviewUrl(fallback) : null
 })
 
 const hasBothImages = computed(() => {

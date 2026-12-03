@@ -19,6 +19,7 @@ import {
 import { useSettings } from '~/composables/useSettings'
 import { useToast } from '~/composables/useToast'
 import { useSessionContext } from '~/composables/useSessionContext'
+import JournalProvisioningForm from '~/components/JournalProvisioningForm.vue'
 import type { ChipCategory } from '~/types'
 
 const { settings, fetchSettings, saveSettings, isLoading: isSaving } = useSettings()
@@ -284,7 +285,7 @@ const addCategoryToPanel = (catId: string, panelId: string) => {
         </div>
 
         <div v-if="needsJournalSetup && !needsReauth" class="p-4 rounded-xl bg-terminal-black/60 border border-dashed border-terminal-gray text-xs text-terminal-text/70">
-          No active Journal connected yet. Use <span class="text-terminal-highlight font-semibold">Connect or Create a Journal</span> once spreadsheet setup is enabled, or reconnect an existing Journal manifest.
+          No active Journal connected yet. Connect or Create a Journal below to start tracking trades.
         </div>
 
         <div v-else-if="journals.length > 0" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -328,6 +329,17 @@ const addCategoryToPanel = (catId: string, panelId: string) => {
               </button>
             </div>
           </div>
+        </div>
+
+        <div
+          v-if="mode === 'user' && !needsReauth"
+          data-testid="settings-journal-provisioning"
+          class="pt-4 border-t border-terminal-gray/30 space-y-3"
+        >
+          <h3 class="text-xs font-bold uppercase tracking-wider text-terminal-highlight">
+            Connect or Create a Journal
+          </h3>
+          <JournalProvisioningForm />
         </div>
       </div>
 

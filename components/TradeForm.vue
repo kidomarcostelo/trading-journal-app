@@ -2,7 +2,10 @@
 import { ref, reactive, computed, watch } from 'vue'
 import type { ChipCategory, NewTradeInput } from '~/types'
 import { Loader2, Image as ImageIcon } from 'lucide-vue-next'
+import { useScreenshotUpload } from '~/composables/useScreenshotUpload'
 import { useSettings } from '~/composables/useSettings'
+import { getHttpErrorMessage } from '~/utils/httpErrors'
+import { resolveMediaPreviewUrl, sanitizeSafeMediaUrl } from '~/utils/mediaUrls'
 
 const props = defineProps<{
   config?: ChipCategory[]
@@ -11,6 +14,13 @@ const props = defineProps<{
 const emit = defineEmits(['success'])
 
 const { settings } = useSettings()
+const {
+  canUploadMedia,
+  isUploading,
+  uploadError,
+  uploadFiles,
+  extractClipboardImageFiles,
+} = useScreenshotUpload()
 
 const categories = computed(() => props.config || [])
 
@@ -33,7 +43,7 @@ const marketOptions = computed(() => {
   return marketCat ? marketCat.values : ['Forex', 'Crypto', 'Indices', 'Stocks', 'Commodities']
 })
 
-const initialForm = {
+const createInitialForm = () => ({
   pair: '',
   direction: 'Long',
   market: '',
@@ -42,11 +52,15 @@ const initialForm = {
   pnl: '',
   mae: '',
   mfe: '',
-  beforePictureUrl: '',
+  beforePictures: [] as string[],
   beforeJournal: '',
-}
+})
 
-const form = reactive({ ...initialForm })
+const form = reactive(createInitialForm())
+const beforePictureUrlInput = ref('')
+const activePreviewIndex = ref(0)
+const isPreviewDragging = ref(false)
+const fileInputRef = ref<HTMLInputElement | null>(null)
 const tags = reactive<Record<string, string[]>>({})
 
 const visibleCategories = computed(() => settings.value?.visibleTradeFormChips || ['Strategies', 'Price Action'])
@@ -82,6 +96,63 @@ const getCategoryColor = (catId: string) => {
 const isSubmitting = ref(false)
 const message = ref({ text: '', type: '' })
 
+const activePreviewUrl = computed(() => form.beforePictures[activePreviewIndex.value] || '')
+const safeActivePreviewUrl = computed(() => sanitizeSafeMediaUrl(activePreviewUrl.value))
+
+const appendBeforePictures = (urls: string[]) => {
+  if (urls.length === 0) return
+  const merged = [...form.beforePictures]
+  for (const url of urls) {
+    if (!merged.includes(url)) {
+      merged.push(url)
+    }
+  }
+  form.beforePictures = merged
+  activePreviewIndex.value = form.beforePictures.length - 1
+}
+
+const addBeforePictureUrl = () => {
+  const url = beforePictureUrlInput.value.trim()
+  if (!url) return
+  if (!form.beforePictures.includes(url)) {
+    appendBeforePictures([url])
+  }
+  beforePictureUrlInput.value = ''
+}
+
+const removeBeforePicture = (index: number) => {
+  form.beforePictures = form.beforePictures.filter((_, i) => i !== index)
+  if (activePreviewIndex.value >= form.beforePictures.length) {
+    activePreviewIndex.value = Math.max(0, form.beforePictures.length - 1)
+  }
+}
+
+const uploadBeforeFiles = async (files: FileList | File[] | null | undefined) => {
+  if (isUploading.value) return
+  const urls = await uploadFiles(files, { kind: 'before' })
+  appendBeforePictures(urls)
+}
+
+const handleFileInputChange = (event: Event) => {
+  const input = event.target as HTMLInputElement
+  void uploadBeforeFiles(input.files)
+  input.value = ''
+}
+
+const handlePreviewDrop = (event: DragEvent) => {
+  isPreviewDragging.value = false
+  if (!canUploadMedia.value || isUploading.value) return
+  void uploadBeforeFiles(event.dataTransfer?.files)
+}
+
+const handleBeforePaste = (event: ClipboardEvent) => {
+  const imageFiles = extractClipboardImageFiles(event.clipboardData)
+  if (imageFiles.length === 0 || !canUploadMedia.value || isUploading.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  void uploadBeforeFiles(imageFiles)
+}
+
 const toNumberOrUndefined = (val: string | number) => {
   if (val === '' || val === null || val === undefined) return undefined
   const num = Number(val)
@@ -101,6 +172,11 @@ const submitTrade = async () => {
       }
     })
 
+    const pendingUrl = beforePictureUrlInput.value.trim()
+    const beforePictures = pendingUrl && !form.beforePictures.includes(pendingUrl)
+      ? [...form.beforePictures, pendingUrl]
+      : [...form.beforePictures]
+
     const payload: NewTradeInput = {
       pair: form.pair,
       direction: form.direction,
@@ -110,7 +186,7 @@ const submitTrade = async () => {
       pnl: toNumberOrUndefined(form.pnl),
       mae: toNumberOrUndefined(form.mae),
       mfe: toNumberOrUndefined(form.mfe),
-      beforePictures: form.beforePictureUrl.trim() ? [form.beforePictureUrl.trim()] : [],
+      beforePictures,
       beforeJournal: form.beforeJournal || undefined,
       tags: selectedTags,
     }
@@ -123,13 +199,15 @@ const submitTrade = async () => {
     if (error.value) throw new Error(error.value.message || 'Failed to save trade')
 
     message.value = { text: 'Trade logged successfully!', type: 'success' }
-    Object.assign(form, initialForm)
+    Object.assign(form, createInitialForm())
+    beforePictureUrlInput.value = ''
+    activePreviewIndex.value = 0
     Object.keys(tags).forEach(catId => {
       tags[catId] = []
     })
     emit('success', data.value)
-  } catch (err: any) {
-    message.value = { text: err.message, type: 'error' }
+  } catch (err: unknown) {
+    message.value = { text: getHttpErrorMessage(err, 'Failed to save trade'), type: 'error' }
   } finally {
     isSubmitting.value = false
   }
@@ -233,16 +311,56 @@ const submitTrade = async () => {
             </div>
           </div>
 
-          <!-- Before Picture URL -->
-          <div>
+          <!-- Before Pictures (Multi-image + Drive Upload) -->
+          <div class="space-y-2">
             <label class="block text-xs font-medium text-terminal-text/70 mb-1.5 ml-1 uppercase tracking-wider flex items-center gap-2">
-              <ImageIcon class="w-3.5 h-3.5" /> Before Picture (URL)
+              <ImageIcon class="w-3.5 h-3.5" /> Before Pictures
+              <span v-if="form.beforePictures.length > 0" class="text-[10px] font-mono text-terminal-accent">
+                ({{ form.beforePictures.length }})
+              </span>
             </label>
-            <input
-              v-model="form.beforePictureUrl"
-              class="w-full bg-terminal-black border border-terminal-gray rounded-lg hover:border-terminal-gray/50 focus:border-terminal-accent focus:ring-1 focus:ring-terminal-accent/20 text-terminal-highlight px-3 py-2 outline-none font-mono text-xs placeholder-terminal-text/30 transition-all"
-              placeholder="Paste snapshot link..."
-            />
+            <div class="flex gap-2">
+              <input
+                v-model="beforePictureUrlInput"
+                data-testid="tradeform-url-input"
+                @keydown.enter.prevent="addBeforePictureUrl"
+                @paste="handleBeforePaste"
+                class="flex-1 bg-terminal-black border border-terminal-gray rounded-lg hover:border-terminal-gray/50 focus:border-terminal-accent focus:ring-1 focus:ring-terminal-accent/20 text-terminal-highlight px-3 py-2 outline-none font-mono text-xs placeholder-terminal-text/30 transition-all"
+                :placeholder="canUploadMedia ? 'Paste image URL or Ctrl+V image...' : 'Paste external image URL...'"
+              />
+              <button
+                type="button"
+                data-testid="tradeform-add-url-btn"
+                @click="addBeforePictureUrl"
+                class="px-3 py-2 bg-terminal-gray/20 hover:bg-terminal-gray/40 border border-terminal-gray rounded-lg text-xs font-medium text-terminal-highlight transition-colors"
+              >
+                Add
+              </button>
+              <template v-if="canUploadMedia">
+                <input
+                  ref="fileInputRef"
+                  data-testid="tradeform-file-input"
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  class="hidden"
+                  @change="handleFileInputChange"
+                />
+                <button
+                  type="button"
+                  data-testid="tradeform-upload-btn"
+                  :disabled="isUploading"
+                  @click="fileInputRef?.click()"
+                  class="px-3 py-2 bg-terminal-accent/15 hover:bg-terminal-accent/25 border border-terminal-accent/40 rounded-lg text-xs font-semibold text-terminal-accent transition-colors disabled:opacity-50"
+                >
+                  {{ isUploading ? 'Uploading...' : 'Upload' }}
+                </button>
+              </template>
+            </div>
+            <p v-if="uploadError" class="text-[11px] text-rose-400 font-medium">{{ uploadError }}</p>
+            <p v-else-if="!canUploadMedia" class="text-[11px] text-terminal-text/50">
+              Drive upload is disabled in Demo/Guest mode — paste external image URLs instead.
+            </p>
           </div>
 
           <!-- Before Journal -->
@@ -270,23 +388,72 @@ const submitTrade = async () => {
           </div>
         </div>
 
-        <!-- Right: Image Preview (60%) -->
-        <div class="flex-1 bg-terminal-black flex items-center justify-center relative group overflow-hidden">
-          <img
-            v-if="form.beforePictureUrl"
-            :src="form.beforePictureUrl"
-            class="w-full h-full object-contain opacity-90 group-hover:opacity-100 transition-all duration-500"
-            alt="Preview"
-          />
-          <div v-else class="flex flex-col items-center gap-3 text-terminal-text/20">
-            <div class="p-6 border-2 border-dashed border-terminal-gray/20 rounded-full">
-              <ImageIcon class="w-12 h-12 opacity-10" />
+        <!-- Right: Multi-Image Preview & Dropzone (60%) -->
+        <div
+          tabindex="0"
+          data-testid="tradeform-dropzone"
+          @dragover.prevent="canUploadMedia && (isPreviewDragging = true)"
+          @dragleave="isPreviewDragging = false"
+          @drop.prevent="handlePreviewDrop"
+          @paste="handleBeforePaste"
+          class="flex-1 bg-terminal-black flex flex-col justify-between relative group overflow-hidden outline-none transition-all"
+          :class="isPreviewDragging ? 'ring-2 ring-inset ring-terminal-accent/70 bg-terminal-accent/5' : ''"
+        >
+          <div class="flex-1 flex items-center justify-center relative min-h-0">
+            <img
+              v-if="activePreviewUrl"
+              :src="resolveMediaPreviewUrl(activePreviewUrl)"
+              class="w-full h-full object-contain opacity-90 group-hover:opacity-100 transition-all duration-500"
+              alt="Preview"
+            />
+            <div v-else class="flex flex-col items-center gap-3 text-terminal-text/25 text-center px-6">
+              <div class="p-6 border-2 border-dashed border-terminal-gray/20 rounded-full">
+                <ImageIcon class="w-12 h-12 opacity-20" />
+              </div>
+              <span class="text-xs uppercase font-bold tracking-[0.2em] opacity-40">Image Preview Area</span>
+              <span v-if="canUploadMedia" class="text-[11px] text-terminal-text/40">
+                Drag and drop PNG/JPEG/WEBP/GIF files or press Ctrl+V to upload directly to Google Drive
+              </span>
             </div>
-            <span class="text-xs uppercase font-bold tracking-[0.2em] opacity-30">Image Preview Area</span>
+
+            <div v-if="activePreviewUrl" class="absolute top-4 right-4 flex items-center gap-2">
+              <span class="px-2.5 py-1 bg-black/70 border border-white/10 rounded-md text-[10px] text-white font-mono">
+                {{ activePreviewIndex + 1 }} / {{ form.beforePictures.length }}
+              </span>
+              <a
+                v-if="safeActivePreviewUrl"
+                :href="safeActivePreviewUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="px-2.5 py-1 bg-black/70 hover:bg-black/90 border border-white/10 rounded-md text-[10px] text-white font-semibold"
+              >
+                Open Original
+              </a>
+              <button
+                type="button"
+                data-testid="tradeform-remove-preview"
+                @click="removeBeforePicture(activePreviewIndex)"
+                class="px-2.5 py-1 bg-rose-500/80 hover:bg-rose-500 rounded-md text-[10px] text-white font-bold"
+              >
+                Remove
+              </button>
+            </div>
           </div>
 
-          <div v-if="form.beforePictureUrl" class="absolute bottom-4 right-4 px-3 py-1.5 bg-black/60 backdrop-blur-md border border-white/10 rounded-md text-[10px] text-white uppercase font-bold tracking-widest opacity-0 group-hover:opacity-100 transition-opacity">
-            Live Preview
+          <div
+            v-if="form.beforePictures.length > 1"
+            class="flex items-center gap-2 px-4 py-3 border-t border-terminal-gray/40 bg-terminal-dark/70 overflow-x-auto"
+          >
+            <button
+              v-for="(pic, idx) in form.beforePictures"
+              :key="`${pic}-${idx}`"
+              type="button"
+              @click="activePreviewIndex = idx"
+              class="relative w-14 h-10 rounded overflow-hidden border transition-all flex-shrink-0"
+              :class="activePreviewIndex === idx ? 'border-terminal-accent ring-1 ring-terminal-accent' : 'border-terminal-gray opacity-60 hover:opacity-100'"
+            >
+              <img :src="resolveMediaPreviewUrl(pic)" class="w-full h-full object-cover" alt="Thumbnail" />
+            </button>
           </div>
         </div>
       </div>

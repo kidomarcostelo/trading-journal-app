@@ -29,6 +29,7 @@ const {
   needsReauth,
   needsJournalSetup,
   reauthenticate,
+  openConnectModal,
   loadSessionContext,
   registerBeforeJournalSwitch,
 } = useSessionContext()
@@ -475,13 +476,38 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <div v-else-if="needsJournalSetup" class="p-8 max-w-2xl mx-auto text-center py-20 space-y-4">
+      <div v-else-if="needsJournalSetup" class="p-8 max-w-2xl mx-auto text-center py-20 space-y-5">
         <LayoutDashboard class="w-12 h-12 mx-auto text-terminal-accent/60" />
-        <h3 class="text-lg font-semibold text-terminal-highlight">Connect or Create a Journal</h3>
-        <p class="text-sm text-terminal-text/60">No Google Sheet Journal is linked to your account yet.</p>
-        <NuxtLink to="/settings" class="inline-block px-5 py-2.5 bg-terminal-accent text-terminal-black font-bold rounded-lg hover:bg-white transition-colors">
-          Open Journal Settings
-        </NuxtLink>
+        <div class="space-y-2">
+          <h3 class="text-lg font-semibold text-terminal-highlight">Connect or Create a Journal</h3>
+          <p class="text-sm text-terminal-text/60">No Google Sheet Journal is linked to your account yet. Choose how you want to get started.</p>
+        </div>
+        <div class="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            data-testid="dashboard-create-journal"
+            @click="openConnectModal('create')"
+            class="px-5 py-2.5 bg-terminal-accent text-terminal-black font-bold rounded-lg hover:bg-white transition-colors text-xs"
+          >
+            Create New Journal
+          </button>
+          <button
+            type="button"
+            data-testid="dashboard-initialize-journal"
+            @click="openConnectModal('initialize')"
+            class="px-5 py-2.5 bg-terminal-black border border-terminal-gray text-terminal-highlight font-semibold rounded-lg hover:border-terminal-accent transition-colors text-xs"
+          >
+            Initialize Sheet Link
+          </button>
+          <button
+            type="button"
+            data-testid="dashboard-attach-journal"
+            @click="openConnectModal('attach')"
+            class="px-5 py-2.5 bg-terminal-black border border-terminal-gray text-terminal-highlight font-semibold rounded-lg hover:border-terminal-accent transition-colors text-xs"
+          >
+            Attach Existing Link
+          </button>
+        </div>
       </div>
 
       <div v-else class="p-8 max-w-4xl mx-auto text-center py-20 text-terminal-text/40">
