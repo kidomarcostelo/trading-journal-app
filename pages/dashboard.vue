@@ -13,18 +13,24 @@ import {
   X,
   ClipboardCheck
 } from 'lucide-vue-next'
-import type { ChipCategory, Trade } from '~/types'
+import type { Trade } from '~/types'
 import SaveControls from '~/components/ui/SaveControls.vue'
 import DeleteConfirmationModal from '~/components/ui/DeleteConfirmationModal.vue'
 import FloatingChecklist from '~/components/FloatingChecklist.vue'
 import { useUI } from '~/composables/useUI'
-import { useSettings } from '~/composables/useSettings'
+import { useJournalConfiguration } from '~/composables/useJournalConfiguration'
 import { useSessionContext } from '~/composables/useSessionContext'
 import { useTradeWorkspace } from '~/composables/useTradeWorkspace'
 import { useDuration } from '~/composables/useDuration'
 
 const { activeTab } = useUI()
-const { settings, fetchSettings, isLoading: isSettingsLoading } = useSettings()
+const {
+  categories: config,
+  panels,
+  isLoading: isSettingsLoading,
+  loadConfiguration,
+  resetConfiguration,
+} = useJournalConfiguration()
 const {
   selectedTradeId,
   journalSwitchEpoch,
@@ -38,13 +44,13 @@ const {
 const isCreatingTrade = ref(false)
 
 onMounted(async () => {
-  await Promise.all([loadSessionContext(), fetchSettings()])
+  await Promise.all([loadSessionContext(), loadConfiguration()])
 })
 
 const { getDuration } = useDuration()
 
+// Fetch Trades
 const { data: trades, refresh, pending } = await useFetch<Trade[]>('/api/trades')
-const { data: config, refresh: refreshConfig } = await useFetch<ChipCategory[]>('/api/config')
 
 const tradesListRef = computed<Trade[]>({
   get: () => trades.value || [],
@@ -112,15 +118,14 @@ const tradeDuration = computed(() => {
 
 watch(() => journalSwitchEpoch.value, async () => {
   if (trades?.value) trades.value = []
-  if (config?.value) config.value = []
+  resetConfiguration()
   showDeleteModal.value = false
   tradeToDeleteId.value = null
   resetForJournalSwitch()
   isCreatingTrade.value = false
   await Promise.all([
     refresh?.(),
-    refreshConfig?.(),
-    fetchSettings?.(),
+    loadConfiguration(true),
   ])
 })
 
@@ -153,7 +158,7 @@ const handleManualSave = async () => {
 }
 
 const handleTradeCreated = async (newTrade?: Partial<Trade>) => {
-  await refresh()
+  await Promise.all([refresh(), loadConfiguration(true)])
   isCreatingTrade.value = false
   if (newTrade?.id) {
     selectedTradeId.value = String(newTrade.id)
@@ -390,9 +395,9 @@ onUnmounted(() => {
            </CollapsibleSection>
 
            <!-- Dynamic Configurable Panels -->
-           <template v-if="settings?.panels?.length">
+           <template v-if="panels.length">
              <CollapsibleSection 
-               v-for="panel in settings.panels" 
+               v-for="panel in panels" 
                :key="panel.id" 
                :title="panel.title"
              >

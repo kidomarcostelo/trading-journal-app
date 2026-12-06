@@ -44,12 +44,16 @@ vi.mock('~/composables/useUI', () => ({
   })
 }))
 
-// Mock settings
-vi.mock('~/composables/useSettings', () => ({
-  useSettings: () => ({
-    settings: ref({ panels: [] }),
-    loading: ref(false),
-    fetchSettings: vi.fn()
+// Mock Journal Configuration
+vi.mock('~/composables/useJournalConfiguration', () => ({
+  useJournalConfiguration: () => ({
+    categories: ref([]),
+    panels: ref([]),
+    visibleTradeFormChips: ref([]),
+    strategyChecklists: ref({}),
+    isLoading: ref(false),
+    loadConfiguration: vi.fn(),
+    resetConfiguration: vi.fn(),
   })
 }))
 

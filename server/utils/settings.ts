@@ -1,64 +1,7 @@
 import type { SheetsClient } from '../repositories/googleSheetsTradeAdapter'
+import { ensureSheetExists, isMissingSheetRangeError } from './googleSheets'
 
 export const SETTINGS_SHEET_NAME = 'Settings'
-
-type SettingsSheetsClient = SheetsClient & {
-  spreadsheets: {
-    batchUpdate(params: {
-      spreadsheetId: string
-      requestBody: {
-        requests: Array<unknown>
-      }
-    }): Promise<unknown>
-  }
-}
-
-async function ensureSettingsSheetExists(client: SheetsClient, spreadsheetId: string) {
-  try {
-    const spreadsheet = await client.spreadsheets.get({ spreadsheetId })
-    const sheetExists = spreadsheet.data.sheets?.some(
-      s => s.properties?.title === SETTINGS_SHEET_NAME
-    )
-
-    if (!sheetExists) {
-      console.log(`[Settings] Creating missing sheet: ${SETTINGS_SHEET_NAME}`)
-      await (client as SettingsSheetsClient).spreadsheets.batchUpdate({
-        spreadsheetId,
-        requestBody: {
-          requests: [
-            {
-              addSheet: {
-                properties: {
-                  title: SETTINGS_SHEET_NAME,
-                },
-              },
-            },
-          ],
-        },
-      })
-
-      await client.spreadsheets.values.update({
-        spreadsheetId,
-        range: `${SETTINGS_SHEET_NAME}!A1:B1`,
-        valueInputOption: 'USER_ENTERED',
-        requestBody: {
-          values: [['Key', 'Value']],
-        },
-      })
-    }
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : 'Unknown error'
-    console.error('[Settings] Error ensuring sheet exists:', msg)
-  }
-}
-
-function isMissingSettingsRange(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const record = error as { message?: unknown; code?: unknown; status?: unknown; statusCode?: unknown }
-  const code = record.code ?? record.status ?? record.statusCode
-  const msg = typeof record.message === 'string' ? record.message : ''
-  return code === 400 || msg.includes('Unable to parse range')
-}
 
 export async function getSettings(
   client: SheetsClient,
@@ -89,7 +32,7 @@ export async function getSettings(
     }
     return settings
   } catch (error: unknown) {
-    if (isMissingSettingsRange(error)) {
+    if (isMissingSheetRangeError(error)) {
       console.warn(`[Settings] Sheet '${SETTINGS_SHEET_NAME}' not found. Returning empty settings.`)
       return {}
     }
@@ -103,7 +46,7 @@ export async function saveSettings(
   key: string,
   value: unknown
 ): Promise<void> {
-  await ensureSettingsSheetExists(client, spreadsheetId)
+  await ensureSheetExists(client, spreadsheetId, SETTINGS_SHEET_NAME, ['Key', 'Value'])
 
   const response = await client.spreadsheets.values.get({
     spreadsheetId,

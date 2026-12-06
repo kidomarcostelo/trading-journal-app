@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import { useSessionContext } from '~/composables/useSessionContext'
-import { useSettings } from '~/composables/useSettings'
+import { useJournalConfiguration } from '~/composables/useJournalConfiguration'
 
 const stateStore = new Map<string, any>()
 vi.stubGlobal('useState', <T>(key: string, init: () => T) => {
@@ -97,13 +97,14 @@ describe('useSessionContext composable', () => {
     expect(retryCtx.activeJournalId.value).toBe('demo-sheet-1')
   })
 
-  it('runs before-switch flush/confirm guard, calls switch API, and resets cached settings & selectedTradeId', async () => {
-    const settingsApi = useSettings()
-    settingsApi.settings.value = {
+  it('runs before-switch flush/confirm guard, calls switch API, and resets cached configuration & selectedTradeId', async () => {
+    const configApi = useJournalConfiguration()
+    configApi.configuration.value = {
+      categories: [{ id: 'Strategies', values: ['Breakout'] }],
       panels: [{ id: 'p1', title: 'Stale Panel', categories: ['Strategies'] }],
       visibleTradeFormChips: ['Strategies'],
+      strategyChecklists: { Breakout: { rules: [], tiers: [] } },
     }
-    settingsApi.strategyChecklists.value = { Breakout: { rules: [], tiers: [] } }
 
     const sessionCtx = useSessionContext()
     sessionCtx.sessionContext.value = {
@@ -151,8 +152,9 @@ describe('useSessionContext composable', () => {
     expect(sessionCtx.activeJournalId.value).toBe('sheet-2')
     expect(sessionCtx.selectedTradeId.value).toBeNull()
     expect(sessionCtx.journalSwitchEpoch.value).toBe(initialEpoch + 1)
-    expect(settingsApi.settings.value.panels).toEqual([])
-    expect(settingsApi.strategyChecklists.value).toEqual({})
+    expect(configApi.categories.value).toEqual([])
+    expect(configApi.panels.value).toEqual([])
+    expect(configApi.strategyChecklists.value).toEqual({})
     unregisterFlush()
   })
 

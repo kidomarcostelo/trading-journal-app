@@ -1,53 +1,41 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, computed } from 'vue'
 import { Plus, Trash2, Save, Loader2, AlertCircle, RefreshCw } from 'lucide-vue-next'
-import { useSettings } from '~/composables/useSettings'
+import { useJournalConfiguration } from '~/composables/useJournalConfiguration'
 import { useToast } from '~/composables/useToast'
 import { useSessionContext } from '~/composables/useSessionContext'
-import type { ChecklistRule, TierThreshold, ChipCategory } from '~/types'
+import { extractChecklistStrategies } from '~/utils/journalConfiguration'
+import type { ChecklistRule, StrategyChecklistConfig, TagCategory, TierThreshold } from '~/types'
 
-const { strategyChecklists, isLoading, saveChecklistConfig } = useSettings()
+const props = defineProps<{
+  categories?: TagCategory[]
+  strategyChecklists?: StrategyChecklistConfig
+  persistChecklist?: (strategyName: string, rules: ChecklistRule[], tiers: TierThreshold[]) => Promise<void>
+}>()
+
+const {
+  categories: storeCategories,
+  strategyChecklists: storeChecklists,
+  isSaving,
+  isLoading,
+  saveChecklist,
+} = useJournalConfiguration()
 const { addToast } = useToast()
 const { journalSwitchEpoch } = useSessionContext()
 
-const { data: config, refresh: refreshConfig, pending: configPending } = useFetch<ChipCategory[]>('/api/config')
+const effectiveCategories = computed(() => props.categories ?? storeCategories.value)
+const effectiveChecklists = computed(() => props.strategyChecklists ?? storeChecklists.value)
+const isPending = computed(() => isLoading.value || isSaving.value)
 
-const strategies = computed(() => {
-  const strategyCat = config.value?.find(c => 
-    ['strategies', 'strategy', 'entry strategies', 'setups', 'setup'].includes(c.id.toLowerCase())
-  )
-  return strategyCat ? ['Default', ...strategyCat.values] : ['Default']
-})
+const strategies = computed(() => extractChecklistStrategies(effectiveCategories.value))
 
 const selectedStrategy = ref('Default')
 
 const localRules = ref<ChecklistRule[]>([])
 const localTiers = ref<TierThreshold[]>([])
 
-// When strategy changes, load its specific rules or default to empty
-watch(selectedStrategy, (newStrategy) => {
-  const config = strategyChecklists.value[newStrategy]
-  if (config) {
-    localRules.value = JSON.parse(JSON.stringify(config.rules || []))
-    localTiers.value = JSON.parse(JSON.stringify(config.tiers || []))
-  } else {
-    localRules.value = []
-    localTiers.value = []
-  }
-})
-
-// Initialize on mount
-onMounted(() => {
-  const config = strategyChecklists.value['Default']
-  if (config) {
-    localRules.value = JSON.parse(JSON.stringify(config.rules || []))
-    localTiers.value = JSON.parse(JSON.stringify(config.tiers || []))
-  }
-})
-
-// Watch strategyChecklists globally just in case they load later or reset on Journal switch
-watch(strategyChecklists, (newChecklists) => {
-  const checklist = newChecklists[selectedStrategy.value]
+const syncLocalFromStrategy = (strategyName: string) => {
+  const checklist = effectiveChecklists.value[strategyName]
   if (checklist) {
     localRules.value = JSON.parse(JSON.stringify(checklist.rules || []))
     localTiers.value = JSON.parse(JSON.stringify(checklist.tiers || []))
@@ -55,16 +43,33 @@ watch(strategyChecklists, (newChecklists) => {
     localRules.value = []
     localTiers.value = []
   }
+}
+
+watch(strategies, (nextStrategies) => {
+  if (!nextStrategies.includes(selectedStrategy.value)) {
+    selectedStrategy.value = 'Default'
+  }
+}, { immediate: true })
+
+// When strategy changes, load its specific rules or default to empty
+watch(selectedStrategy, (newStrategy) => {
+  syncLocalFromStrategy(newStrategy)
+})
+
+// Initialize on mount
+onMounted(() => {
+  syncLocalFromStrategy(selectedStrategy.value)
+})
+
+// Watch checklists globally just in case they load later, cascade-delete, or reset on Journal switch
+watch(effectiveChecklists, () => {
+  syncLocalFromStrategy(selectedStrategy.value)
 }, { deep: true })
 
-watch(() => journalSwitchEpoch.value, async () => {
+watch(() => journalSwitchEpoch.value, () => {
   selectedStrategy.value = 'Default'
   localRules.value = []
   localTiers.value = []
-  if (config?.value) {
-    config.value = []
-  }
-  await refreshConfig?.()
 })
 
 
@@ -97,7 +102,11 @@ const handleSave = async () => {
 
     const sortedTiers = [...localTiers.value].sort((a, b) => b.threshold - a.threshold)
 
-    await saveChecklistConfig(selectedStrategy.value, localRules.value, sortedTiers)
+    if (props.persistChecklist) {
+      await props.persistChecklist(selectedStrategy.value, localRules.value, sortedTiers)
+    } else {
+      await saveChecklist(selectedStrategy.value, localRules.value, sortedTiers)
+    }
     addToast({ title: 'Success', message: `Checklist configuration for ${selectedStrategy.value} saved successfully.`, type: 'success' })
     
     localTiers.value = sortedTiers
@@ -118,14 +127,14 @@ const handleSave = async () => {
           v-model="selectedStrategy"
           class="w-full appearance-none bg-terminal-black border border-terminal-gray/30 rounded-lg px-4 py-2.5 text-sm text-terminal-text hover:border-terminal-gray/50 focus:border-terminal-accent outline-none cursor-pointer transition-all"
         >
-          <option v-if="configPending" value="Default" disabled>Loading strategies...</option>
+          <option v-if="isLoading" value="Default" disabled>Loading strategies...</option>
           <option v-for="strat in strategies" :key="strat" :value="strat">{{ strat }}</option>
         </select>
         <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-terminal-text/50">
           <svg class="h-4 w-4 fill-current" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
         </div>
       </div>
-      <div v-if="configPending" class="text-terminal-text/40 animate-spin"><RefreshCw class="w-4 h-4" /></div>
+      <div v-if="isLoading" class="text-terminal-text/40 animate-spin"><RefreshCw class="w-4 h-4" /></div>
     </div>
 
     <!-- Rules Configuration -->
@@ -274,10 +283,10 @@ const handleSave = async () => {
     <div class="flex justify-end pt-4 border-t border-terminal-gray/30">
       <button
         @click="handleSave"
-        :disabled="isLoading"
+        :disabled="isPending"
         class="flex items-center gap-2 px-6 py-2.5 bg-terminal-highlight text-terminal-black font-bold rounded-lg hover:bg-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
       >
-        <Loader2 v-if="isLoading" class="w-4 h-4 animate-spin" />
+        <Loader2 v-if="isPending" class="w-4 h-4 animate-spin" />
         <Save v-else class="w-4 h-4" />
         Save Configuration
       </button>

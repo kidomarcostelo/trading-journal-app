@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { CheckCircle2, ShieldAlert, ClipboardCheck } from 'lucide-vue-next'
-import { useSettings } from '~/composables/useSettings'
+import { useJournalConfiguration } from '~/composables/useJournalConfiguration'
 
 const props = defineProps<{
   modelValue: string[] // Array of checked rule descriptions
@@ -15,7 +15,7 @@ const emit = defineEmits<{
   (e: 'update:isValid', isValid: boolean): void
 }>()
 
-const { strategyChecklists } = useSettings()
+const { strategyChecklists } = useJournalConfiguration()
 
 const currentStrategy = computed(() => {
   if (!props.strategy) return 'Default'

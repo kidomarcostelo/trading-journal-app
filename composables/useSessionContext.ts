@@ -2,7 +2,7 @@ import { computed } from 'vue'
 import type { ClientSessionContext, JournalEntry, JournalManifest, SessionMode } from '~/types'
 import { getHttpErrorStatus } from '~/utils/httpErrors'
 import { useSafeState } from '~/utils/nuxtState'
-import { useSettings } from './useSettings'
+import { useJournalConfiguration } from './useJournalConfiguration'
 
 export type JournalProvisioningTab = 'create' | 'initialize' | 'attach'
 
@@ -103,8 +103,8 @@ export const useSessionContext = () => {
 
   const resetCachedClientState = () => {
     selectedTradeId.value = null
-    const settingsApi = useSettings()
-    settingsApi?.resetSettings?.()
+    const configApi = useJournalConfiguration()
+    configApi?.resetConfiguration?.()
     if (typeof clearNuxtData === 'function') {
       clearNuxtData()
     }

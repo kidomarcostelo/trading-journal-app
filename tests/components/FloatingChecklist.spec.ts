@@ -2,17 +2,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import FloatingChecklist from '../../components/FloatingChecklist.vue'
-import { useSettings } from '../../composables/useSettings'
+import { useJournalConfiguration } from '../../composables/useJournalConfiguration'
 
-vi.mock('../../composables/useSettings', () => ({
-  useSettings: vi.fn()
+vi.mock('../../composables/useJournalConfiguration', () => ({
+  useJournalConfiguration: vi.fn()
 }))
 
 describe('FloatingChecklist', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     // @ts-ignore
-    useSettings.mockReturnValue({
+    useJournalConfiguration.mockReturnValue({
       strategyChecklists: ref({
         'Default': {
           rules: [
@@ -91,7 +91,7 @@ describe('FloatingChecklist', () => {
 
   it('handles empty settings gracefully', () => {
     // @ts-ignore
-    useSettings.mockReturnValue({
+    useJournalConfiguration.mockReturnValue({
         strategyChecklists: ref({})
     })
     const wrapper = mount(FloatingChecklist, { props: { modelValue: [] } })

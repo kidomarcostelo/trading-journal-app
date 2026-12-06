@@ -1,10 +1,10 @@
 import { createError, defineEventHandler, readBody } from 'h3'
+import type { StrategyChecklistConfig } from '../../../types'
 import {
-  NoActiveJournalError,
-  resolveSessionContext,
-  rethrowSessionError,
-} from '../../session/sessionContext'
-import { saveSettings } from '../../utils/settings'
+  resolveJournalConfiguration,
+  rethrowConfigurationRouteError,
+} from '../../configuration/configurationContext'
+import { normalizeJournalConfiguration } from '../../../utils/journalConfiguration'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -17,26 +17,24 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const ctx = await resolveSessionContext(event)
-    if (!ctx.canPersist) {
+    const { store } = await resolveJournalConfiguration(event, {
+      requireWritableSpreadsheet: true,
+    })
+
+    if (body.key === 'strategyChecklists' && body.value !== undefined) {
+      await store.update({ strategyChecklists: body.value as StrategyChecklistConfig })
       return { success: true }
     }
 
-    const spreadsheetId = await ctx.resolveActiveSpreadsheetId()
-    if (!spreadsheetId) {
-      throw new NoActiveJournalError()
-    }
+    const layoutPayload = body.key === 'chip_layout' && body.value !== undefined ? body.value : body
+    const normalized = normalizeJournalConfiguration({ chip_layout: layoutPayload })
+    await store.update({
+      panels: normalized.panels,
+      visibleTradeFormChips: normalized.visibleTradeFormChips,
+    })
 
-    const client = await ctx.getGoogleSheetsClient()
-
-    if (body.key && body.value !== undefined) {
-      await saveSettings(client, spreadsheetId, body.key, body.value)
-      return { success: true }
-    }
-
-    await saveSettings(client, spreadsheetId, 'chip_layout', body)
     return { success: true }
   } catch (error: unknown) {
-    rethrowSessionError(error, 'Failed to save settings')
+    rethrowConfigurationRouteError(error, 'Failed to save settings')
   }
 })

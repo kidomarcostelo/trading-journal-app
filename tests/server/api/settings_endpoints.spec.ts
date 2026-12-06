@@ -28,7 +28,13 @@ vi.mock('h3', async (importOriginal) => {
 })
 
 describe('Settings API Endpoints', () => {
-  const mockClient = { kind: 'oauth-client' } as any
+  const mockClient = {
+    spreadsheets: {
+      values: {
+        get: vi.fn().mockResolvedValue({ data: { values: [] } }),
+      },
+    },
+  } as any
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -58,7 +64,10 @@ describe('Settings API Endpoints', () => {
 
       expect(settingsUtils.getSettings).toHaveBeenCalledWith(mockClient, 'sheet-123')
       expect(response).toEqual({
-        chip_layout: { panels: [{ id: '1', title: 'Test', categories: ['A'] }] },
+        chip_layout: {
+          panels: [{ id: '1', title: 'Test', categories: ['A'] }],
+          visibleTradeFormChips: ['Strategies', 'Setups'],
+        },
         strategyChecklists: {},
       })
     })
@@ -69,14 +78,17 @@ describe('Settings API Endpoints', () => {
       const response = await getHandler({} as any)
 
       expect(response).toEqual({
-        chip_layout: { panels: [] },
+        chip_layout: {
+          panels: [],
+          visibleTradeFormChips: ['Strategies', 'Setups'],
+        },
         strategyChecklists: {},
       })
     })
   })
 
   describe('POST /api/settings', () => {
-    it('saves the chip_layout setting', async () => {
+    it('migrates legacy layout and saves canonical chip_layout setting', async () => {
       const mockBody = { strategy: ['C'], psychology: ['D'] }
       vi.mocked(readBody).mockResolvedValue(mockBody)
 
@@ -87,8 +99,11 @@ describe('Settings API Endpoints', () => {
         'sheet-123',
         'chip_layout',
         expect.objectContaining({
-          strategy: ['C'],
-          psychology: ['D'],
+          panels: [
+            { id: 'strategy', title: 'Strategy & Tags', categories: ['C'] },
+            { id: 'psychology', title: 'Psychology', categories: ['D'] },
+          ],
+          visibleTradeFormChips: ['Strategies', 'Setups'],
         })
       )
     })

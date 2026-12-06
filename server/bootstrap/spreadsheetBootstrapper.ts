@@ -2,7 +2,8 @@ import { createError } from 'h3'
 import type { Trade } from '~/types'
 import type { SheetsClient } from '../repositories/googleSheetsTradeAdapter'
 import { CORE_TRADE_FIELDS, type CoreFieldDescriptor } from '../repositories/tradeSchema'
-import { DEFAULT_MOCK_CHIPS, DEFAULT_MOCK_SETTINGS, getMockTrades } from '../utils/mockData'
+import { DEFAULT_DEMO_CONFIGURATION } from '../../utils/journalConfiguration'
+import { getMockTrades } from '../utils/mockData'
 import {
   getGoogleHttpStatus,
   rethrowSessionError,
@@ -46,7 +47,7 @@ export interface BootstrapResult {
 }
 
 const REQUIRED_TABS = ['Master', 'Chips', 'Settings'] as const
-const DEFAULT_TAG_HEADERS = DEFAULT_MOCK_CHIPS.map(category => category.id)
+const DEFAULT_TAG_HEADERS = DEFAULT_DEMO_CONFIGURATION.categories.map(category => category.id)
 
 export const CANONICAL_MASTER_HEADERS: readonly string[] = [
   ...CORE_TRADE_FIELDS.map(field => field.canonicalHeader),
@@ -101,12 +102,13 @@ function rethrowMappedSpreadsheetError(error: unknown): never {
 }
 
 export function buildDefaultChipsGrid(): string[][] {
-  const maxRows = Math.max(...DEFAULT_MOCK_CHIPS.map(category => category.values.length), 0) + 1
+  const categories = DEFAULT_DEMO_CONFIGURATION.categories
+  const maxRows = Math.max(...categories.map(category => category.values.length), 0) + 1
   const grid: string[][] = Array.from({ length: maxRows }, () =>
-    new Array<string>(DEFAULT_MOCK_CHIPS.length).fill('')
+    new Array<string>(categories.length).fill('')
   )
 
-  DEFAULT_MOCK_CHIPS.forEach((category, colIdx) => {
+  categories.forEach((category, colIdx) => {
     grid[0][colIdx] = category.id
     category.values.forEach((value, valIdx) => {
       grid[valIdx + 1][colIdx] = value
@@ -119,8 +121,14 @@ export function buildDefaultChipsGrid(): string[][] {
 export function buildDefaultSettingsRows(): string[][] {
   return [
     ['Key', 'Value'],
-    ['chip_layout', JSON.stringify(DEFAULT_MOCK_SETTINGS.chip_layout)],
-    ['strategyChecklists', JSON.stringify(DEFAULT_MOCK_SETTINGS.strategyChecklists)],
+    [
+      'chip_layout',
+      JSON.stringify({
+        panels: DEFAULT_DEMO_CONFIGURATION.panels,
+        visibleTradeFormChips: DEFAULT_DEMO_CONFIGURATION.visibleTradeFormChips,
+      }),
+    ],
+    ['strategyChecklists', JSON.stringify(DEFAULT_DEMO_CONFIGURATION.strategyChecklists)],
   ]
 }
 

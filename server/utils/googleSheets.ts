@@ -183,3 +183,73 @@ export async function deleteRow(
     }
   })
 }
+
+export function isMissingSheetRangeError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const record = error as { message?: unknown; code?: unknown; status?: unknown; statusCode?: unknown }
+  const code = record.code ?? record.status ?? record.statusCode
+  const msg = typeof record.message === 'string' ? record.message : ''
+  return code === 400 || msg.includes('Unable to parse range')
+}
+
+type SheetCreatorClient = SheetsClient & {
+  spreadsheets: {
+    batchUpdate(params: {
+      spreadsheetId: string
+      requestBody: {
+        requests: Array<unknown>
+      }
+    }): Promise<unknown>
+  }
+}
+
+/**
+ * Ensure a worksheet tab exists on the target spreadsheet, optionally seeding a header row on creation.
+ */
+export async function ensureSheetExists(
+  client: SheetsClient,
+  spreadsheetId: string,
+  sheetTitle: string,
+  headerRow?: string[]
+): Promise<void> {
+  if (typeof client.spreadsheets?.get !== 'function' || typeof client.spreadsheets?.batchUpdate !== 'function') {
+    return
+  }
+  try {
+    const spreadsheet = await client.spreadsheets.get({ spreadsheetId })
+    const sheetExists = spreadsheet.data.sheets?.some(
+      s => s.properties?.title === sheetTitle
+    )
+
+    if (!sheetExists) {
+      await (client as SheetCreatorClient).spreadsheets.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+          requests: [
+            {
+              addSheet: {
+                properties: {
+                  title: sheetTitle,
+                },
+              },
+            },
+          ],
+        },
+      })
+
+      if (headerRow && headerRow.length > 0 && typeof client.spreadsheets?.values?.update === 'function') {
+        await client.spreadsheets.values.update({
+          spreadsheetId,
+          range: `${sheetTitle}!A1:${getColumnLetter(headerRow.length - 1)}1`,
+          valueInputOption: 'USER_ENTERED',
+          requestBody: {
+            values: [headerRow],
+          },
+        })
+      }
+    }
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Unknown error'
+    console.error(`[GoogleSheets] Error ensuring sheet '${sheetTitle}' exists:`, msg)
+  }
+}

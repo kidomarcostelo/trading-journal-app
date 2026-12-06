@@ -34,7 +34,17 @@ vi.stubGlobal('useFetch', vi.fn().mockImplementation((url) => {
 }))
 
 vi.mock('~/composables/useUI', () => ({ useUI: () => ({ sidebarWidth: ref(200), activeTab: ref('dashboard') }) }))
-vi.mock('~/composables/useSettings', () => ({ useSettings: () => ({ settings: ref({ panels: [] }), loading: ref(false), fetchSettings: vi.fn() }) }))
+vi.mock('~/composables/useJournalConfiguration', () => ({
+  useJournalConfiguration: () => ({
+    categories: ref([]),
+    panels: ref([]),
+    visibleTradeFormChips: ref([]),
+    strategyChecklists: ref({}),
+    isLoading: ref(false),
+    loadConfiguration: vi.fn(),
+    resetConfiguration: vi.fn(),
+  })
+}))
 const stateStore = new Map<string, ReturnType<typeof ref>>()
 vi.stubGlobal('useState', vi.fn((key: string, init?: () => unknown) => {
   if (!stateStore.has(key)) {

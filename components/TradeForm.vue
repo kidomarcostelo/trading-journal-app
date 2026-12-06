@@ -3,8 +3,9 @@ import { ref, reactive, computed, watch } from 'vue'
 import type { ChipCategory, NewTradeInput } from '~/types'
 import { Loader2, Image as ImageIcon } from 'lucide-vue-next'
 import { useScreenshotUpload } from '~/composables/useScreenshotUpload'
-import { useSettings } from '~/composables/useSettings'
-import { getHttpErrorMessage } from '~/utils/httpErrors'
+import { useJournalConfiguration } from '~/composables/useJournalConfiguration'
+import { useSessionContext } from '~/composables/useSessionContext'
+import { getHttpErrorMessage, getHttpErrorStatus } from '~/utils/httpErrors'
 import { resolveMediaPreviewUrl, sanitizeSafeMediaUrl } from '~/utils/mediaUrls'
 
 const props = defineProps<{
@@ -13,7 +14,18 @@ const props = defineProps<{
 
 const emit = defineEmits(['success'])
 
-const { settings } = useSettings()
+const {
+  categories: storeCategories,
+  visibleTradeFormChips,
+  loadConfiguration,
+} = useJournalConfiguration()
+const {
+  canPersist,
+  isDemoOrGuest,
+  needsReauth,
+  needsJournalSetup,
+  markReauthRequired,
+} = useSessionContext()
 const {
   canUploadMedia,
   isUploading,
@@ -22,7 +34,7 @@ const {
   extractClipboardImageFiles,
 } = useScreenshotUpload()
 
-const categories = computed(() => props.config || [])
+const categories = computed(() => props.config ?? storeCategories.value)
 
 const statusOptions = computed(() => {
   const cat = categories.value?.find(c => c.id.toLowerCase() === 'status')
@@ -63,15 +75,23 @@ const isPreviewDragging = ref(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const tags = reactive<Record<string, string[]>>({})
 
-const visibleCategories = computed(() => settings.value?.visibleTradeFormChips || ['Strategies', 'Price Action'])
+const visibleCategories = computed(() => visibleTradeFormChips.value)
 
-watch(() => props.config, (newVal) => {
-  if (newVal) {
-    newVal.forEach(cat => {
-      if (visibleCategories.value.some(allowed => cat.id.toLowerCase().includes(allowed.toLowerCase()))) {
-        if (!tags[cat.id]) tags[cat.id] = []
-      }
-    })
+watch([categories, visibleCategories], ([newCats, visible]) => {
+  const allowedIds = new Set(
+    newCats
+      .filter(cat => visible.some(allowed => cat.id.toLowerCase() === allowed.toLowerCase()))
+      .map(cat => cat.id)
+  )
+
+  for (const id of allowedIds) {
+    if (!tags[id]) tags[id] = []
+  }
+
+  for (const existingKey of Object.keys(tags)) {
+    if (!allowedIds.has(existingKey)) {
+      delete tags[existingKey]
+    }
   }
 }, { immediate: true })
 
@@ -160,6 +180,15 @@ const toNumberOrUndefined = (val: string | number) => {
 }
 
 const submitTrade = async () => {
+  if (needsReauth.value) {
+    message.value = { text: 'Google session expired. Please re-authenticate before logging a trade.', type: 'error' }
+    return
+  }
+  if (!isDemoOrGuest.value && needsJournalSetup.value) {
+    message.value = { text: 'Connect or create a Journal in Settings before logging a trade.', type: 'error' }
+    return
+  }
+
   isSubmitting.value = true
   message.value = { text: '', type: '' }
 
@@ -177,6 +206,7 @@ const submitTrade = async () => {
       ? [...form.beforePictures, pendingUrl]
       : [...form.beforePictures]
 
+    const submittedPair = form.pair.trim()
     const payload: NewTradeInput = {
       pair: form.pair,
       direction: form.direction,
@@ -196,9 +226,26 @@ const submitTrade = async () => {
       body: payload,
     })
 
-    if (error.value) throw new Error(error.value.message || 'Failed to save trade')
+    if (error.value) {
+      if (getHttpErrorStatus(error.value) === 401) {
+        markReauthRequired()
+      }
+      throw new Error(error.value.message || 'Failed to save trade')
+    }
 
-    message.value = { text: 'Trade logged successfully!', type: 'success' }
+    if (canPersist.value && submittedPair && pairCategory.value) {
+      const exists = pairCategory.value.values.some(v => v.trim().toLowerCase() === submittedPair.toLowerCase())
+      if (!exists) {
+        void loadConfiguration(true)
+      }
+    }
+
+    message.value = {
+      text: isDemoOrGuest.value
+        ? 'Trade logged in Live Demo Sandbox (not saved to Google Sheets).'
+        : 'Trade logged successfully!',
+      type: 'success',
+    }
     Object.assign(form, createInitialForm())
     beforePictureUrlInput.value = ''
     activePreviewIndex.value = 0
@@ -207,6 +254,9 @@ const submitTrade = async () => {
     })
     emit('success', data.value)
   } catch (err: unknown) {
+    if (getHttpErrorStatus(err) === 401) {
+      markReauthRequired()
+    }
     message.value = { text: getHttpErrorMessage(err, 'Failed to save trade'), type: 'error' }
   } finally {
     isSubmitting.value = false

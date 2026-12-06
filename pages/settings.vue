@@ -10,19 +10,36 @@ import {
   Trash2,
   Settings as SettingsIcon,
   Layers,
-  Edit3,
   ChevronRight,
   ChevronDown,
   Library,
   ExternalLink
 } from 'lucide-vue-next'
-import { useSettings } from '~/composables/useSettings'
+import { useJournalConfiguration } from '~/composables/useJournalConfiguration'
 import { useToast } from '~/composables/useToast'
 import { useSessionContext } from '~/composables/useSessionContext'
 import JournalProvisioningForm from '~/components/JournalProvisioningForm.vue'
-import type { ChipCategory } from '~/types'
+import { getHttpErrorMessage } from '~/utils/httpErrors'
+import {
+  cloneJournalConfiguration,
+  createEmptyJournalConfiguration,
+  deleteTagCategoryFromConfig,
+} from '~/utils/journalConfiguration'
+import type {
+  ChecklistRule,
+  ChipCategory,
+  JournalConfiguration,
+  JournalPanelConfig,
+  TierThreshold,
+} from '~/types'
 
-const { settings, fetchSettings, saveSettings, isLoading: isSaving } = useSettings()
+const {
+  configuration,
+  isLoading: isConfigLoading,
+  isSaving,
+  loadConfiguration,
+  saveConfiguration,
+} = useJournalConfiguration()
 const { addToast } = useToast()
 const {
     mode,
@@ -40,46 +57,47 @@ const {
     reauthenticate,
 } = useSessionContext()
 
-const { data: config, refresh: refreshConfig, pending: configLoading } = useFetch<ChipCategory[]>('/api/config')
+const localConfig = ref<JournalConfiguration>(cloneJournalConfiguration(configuration.value))
 
-interface Panel {
-  id: string
-  title: string
-  categories: string[]
-}
+const localPanels = computed<JournalPanelConfig[]>({
+    get: () => localConfig.value.panels,
+    set: (next) => {
+        localConfig.value.panels = next
+    },
+})
+const localChips = computed<ChipCategory[]>({
+    get: () => localConfig.value.categories,
+    set: (next) => {
+        localConfig.value.categories = next
+    },
+})
+const localTradeFormChips = computed<string[]>({
+    get: () => localConfig.value.visibleTradeFormChips,
+    set: (next) => {
+        localConfig.value.visibleTradeFormChips = next
+    },
+})
 
-const localPanels = ref<Panel[]>([])
-const localChips = ref<ChipCategory[]>([])
-const localTradeFormChips = ref<string[]>([])
-const isSavingLibrary = ref(false)
+const canSaveConfiguration = computed(() =>
+    !isSaving.value &&
+    !isConfigLoading.value &&
+    !needsReauth.value &&
+    !(mode.value === 'user' && needsJournalSetup.value)
+)
 
-const initLocalState = async () => {
-    await fetchSettings()
-    if (settings.value?.panels) {
-        localPanels.value = JSON.parse(JSON.stringify(settings.value.panels))
-    }
-    if (settings.value?.visibleTradeFormChips) {
-        localTradeFormChips.value = JSON.parse(JSON.stringify(settings.value.visibleTradeFormChips))
-    }
-    if (config.value) {
-        localChips.value = JSON.parse(JSON.stringify(config.value))
-    }
+const initLocalState = async (force = false) => {
+    const loaded = await loadConfiguration(force)
+    localConfig.value = cloneJournalConfiguration(loaded)
 }
 
 onMounted(() => {
     void loadSessionContext()
-    initLocalState()
+    void initLocalState()
 })
 
 watch(() => journalSwitchEpoch.value, async () => {
-    localPanels.value = []
-    localChips.value = []
-    localTradeFormChips.value = []
-    if (config && 'value' in config) {
-        config.value = []
-    }
-    await refreshConfig?.()
-    await initLocalState()
+    localConfig.value = createEmptyJournalConfiguration()
+    await initLocalState(true)
 })
 
 const handleSwitchJournal = async (journalId: string) => {
@@ -101,11 +119,6 @@ const handleUnlinkJournal = async (journalId: string) => {
         addToast({ title: 'Error', message: 'Failed to unlink Journal', type: 'error' })
     }
 }
-
-// Sync local chips when config loads
-watch(config, (newVal) => {
-    if (newVal) localChips.value = JSON.parse(JSON.stringify(newVal))
-})
 
 const availableCategories = computed(() => {
     const used = new Set(localPanels.value.flatMap(p => p.categories))
@@ -131,14 +144,38 @@ const removeCategory = (catId: string, panelId: string) => {
     }
 }
 
-const handleSaveLayout = async () => {
+const handleSaveConfiguration = async () => {
     try {
-        settings.value = { panels: localPanels.value, visibleTradeFormChips: localTradeFormChips.value }
-        await saveSettings()
-        addToast({ title: 'Success', message: 'Layout saved successfully', type: 'success' })
-    } catch (e) {
-        addToast({ title: 'Error', message: 'Failed to save layout', type: 'error' })
+        const { configuration: saved, persisted } = await saveConfiguration(localConfig.value)
+        localConfig.value = cloneJournalConfiguration(saved)
+        addToast({
+            title: persisted ? 'Success' : 'Sandbox Updated',
+            message: persisted
+                ? 'Configuration saved successfully'
+                : 'Configuration updated in Live Demo Sandbox (not written to Google Sheets)',
+            type: persisted ? 'success' : 'info',
+        })
+    } catch (e: unknown) {
+        addToast({
+            title: 'Error',
+            message: getHttpErrorMessage(e, 'Failed to save configuration'),
+            type: 'error',
+        })
     }
+}
+
+const handleSaveChecklist = async (
+    strategyName: string,
+    rules: ChecklistRule[],
+    tiers: TierThreshold[]
+) => {
+    const nextConfig = cloneJournalConfiguration(localConfig.value)
+    nextConfig.strategyChecklists[strategyName] = {
+        rules: rules.map(r => ({ ...r })),
+        tiers: tiers.map(t => ({ ...t })),
+    }
+    const { configuration: saved } = await saveConfiguration(nextConfig)
+    localConfig.value = cloneJournalConfiguration(saved)
 }
 
 // --- Chip Library Management ---
@@ -159,11 +196,10 @@ const addCategory = () => {
 }
 
 const removeCategoryFromLibrary = (id: string) => {
-    localChips.value = localChips.value.filter(c => c.id !== id)
-    // Also remove from any panels
-    localPanels.value.forEach(p => {
-        p.categories = p.categories.filter(c => c !== id)
-    })
+    localConfig.value = deleteTagCategoryFromConfig(localConfig.value, id)
+    if (editingCategoryId.value === id) {
+        editingCategoryId.value = null
+    }
 }
 
 const addValueToCategory = (catId: string) => {
@@ -182,22 +218,6 @@ const removeValueFromCategory = (catId: string, value: string) => {
     const cat = localChips.value.find(c => c.id === catId)
     if (cat) {
         cat.values = cat.values.filter(v => v !== value)
-    }
-}
-
-const handleSaveLibrary = async () => {
-    isSavingLibrary.value = true
-    try {
-        await $fetch('/api/config', {
-            method: 'PUT',
-            body: localChips.value
-        })
-        await refreshConfig()
-        addToast({ title: 'Success', message: 'Chip library updated in Spreadsheet', type: 'success' })
-    } catch (e) {
-        addToast({ title: 'Error', message: 'Failed to save chip library', type: 'error' })
-    } finally {
-        isSavingLibrary.value = false
     }
 }
 
@@ -258,11 +278,13 @@ const addCategoryToPanel = (catId: string, panelId: string) => {
             <ArrowLeft class="w-4 h-4" /> Back to Dashboard
           </NuxtLink>
           <div class="h-8 w-px bg-terminal-gray/30 mx-2"></div>
-          <button @click="handleSaveLibrary" :disabled="isSavingLibrary" class="px-6 py-2.5 bg-indigo-500/20 hover:bg-indigo-500/40 border border-indigo-500/50 text-indigo-100 font-bold rounded-lg transition-all flex items-center gap-2 disabled:opacity-50">
-            <Library class="w-4 h-4" /> {{ isSavingLibrary ? 'Saving Library...' : 'Update Library' }}
-          </button>
-          <button @click="handleSaveLayout" :disabled="isSaving" class="px-8 py-2.5 bg-terminal-highlight text-terminal-black font-bold rounded-lg hover:bg-white transition-all flex items-center gap-2 disabled:opacity-50">
-            <Save class="w-4 h-4" /> {{ isSaving ? 'Saving Layout...' : 'Save Layout' }}
+          <button
+            data-testid="save-configuration-btn"
+            @click="handleSaveConfiguration"
+            :disabled="!canSaveConfiguration"
+            class="px-8 py-2.5 bg-terminal-highlight text-terminal-black font-bold rounded-lg hover:bg-white transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Save class="w-4 h-4" /> {{ isSaving ? 'Saving Configuration...' : 'Save Configuration' }}
           </button>
         </div>
       </div>
@@ -434,7 +456,12 @@ const addCategoryToPanel = (catId: string, panelId: string) => {
                                 Add to {{ panel.title.slice(0, 10) }}...
                             </button>
                         </div>
-                        <button @click="removeCategoryFromLibrary(cat.id)" class="p-1.5 text-terminal-text/20 hover:text-rose-400 hover:bg-rose-400/10 rounded-lg transition-all" title="Delete Category">
+                        <button
+                            @click="removeCategoryFromLibrary(cat.id)"
+                            :data-testid="`delete-library-category-${cat.id}`"
+                            class="p-1.5 text-terminal-text/20 hover:text-rose-400 hover:bg-rose-400/10 rounded-lg transition-all"
+                            title="Delete Category"
+                        >
                             <Trash2 class="w-4 h-4" />
                         </button>
                     </div>
@@ -453,9 +480,11 @@ const addCategoryToPanel = (catId: string, panelId: string) => {
                 <ExternalLink class="w-4 h-4 text-indigo-300" />
             </div>
             <div class="space-y-1">
-                <h4 class="text-xs font-bold text-indigo-200">Library Sync</h4>
+                <h4 class="text-xs font-bold text-indigo-200">Unified Configuration Sync</h4>
                 <p class="text-[11px] text-indigo-200/60 leading-relaxed">
-                    Changes to the <strong>Library</strong> must be saved separately using the "Update Library" button to sync with your Google Spreadsheet.
+                    {{ isDemoOrGuest
+                      ? 'Demo/Guest mode updates your configuration in-memory without writing to Google Sheets.'
+                      : 'Click "Save Configuration" to sync tag categories, panel layouts, form visibility, and checklists together.' }}
                 </p>
             </div>
           </div>
@@ -572,7 +601,11 @@ const addCategoryToPanel = (catId: string, panelId: string) => {
                   <Check class="w-4 h-4" /> Checklist & Tiers Configuration
               </h3>
             </div>
-            <SettingsChecklist />
+            <SettingsChecklist
+              :categories="localConfig.categories"
+              :strategy-checklists="localConfig.strategyChecklists"
+              :persist-checklist="handleSaveChecklist"
+            />
           </div>
 
         </div>

@@ -4,11 +4,10 @@ import { ref, nextTick } from 'vue'
 import SettingsPage from '../../pages/settings.vue'
 
 // Mock dependencies
-vi.mock('../../composables/useSettings', () => ({
-  useSettings: vi.fn()
+vi.mock('../../composables/useJournalConfiguration', () => ({
+  useJournalConfiguration: vi.fn()
 }))
 
-vi.stubGlobal('useFetch', vi.fn(() => ({ data: ref([]), pending: ref(false) })))
 vi.stubGlobal('navigateTo', vi.fn())
 vi.stubGlobal('useColorMode', vi.fn(() => ({ value: 'dark' })))
 
@@ -16,17 +15,24 @@ vi.mock('../../composables/useToast', () => ({
   useToast: () => ({ addToast: vi.fn() })
 }))
 
-import { useSettings } from '../../composables/useSettings'
+import { useJournalConfiguration } from '../../composables/useJournalConfiguration'
 
 describe('Settings Page', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        const emptyConfig = {
+            categories: [],
+            panels: [],
+            visibleTradeFormChips: ['Strategies', 'Setups'],
+            strategyChecklists: {},
+        }
         // @ts-ignore
-        useSettings.mockReturnValue({
-            settings: ref({ panels: [] }),
-            saveSettings: vi.fn(),
+        useJournalConfiguration.mockReturnValue({
+            configuration: ref(emptyConfig),
+            saveConfiguration: vi.fn().mockResolvedValue({ configuration: emptyConfig, persisted: true }),
             isLoading: ref(false),
-            fetchSettings: vi.fn()
+            isSaving: ref(false),
+            loadConfiguration: vi.fn().mockResolvedValue(emptyConfig),
         })
     })
 

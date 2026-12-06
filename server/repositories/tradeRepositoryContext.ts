@@ -1,6 +1,6 @@
 import { createError, type H3Event } from 'h3'
 import type { NewTradeInput, Trade, TradePatch } from '~/types'
-import { getColumnLetter } from '../utils/googleSheets'
+import { resolveJournalConfigurationForContext } from '../configuration/configurationContext'
 import { getMockTrades } from '../utils/mockData'
 import { seedSpreadsheet } from '../utils/seeder'
 import type { DriveMediaClient } from '../media/driveMediaStore'
@@ -104,37 +104,16 @@ class DemoSandboxTradeAdapter implements TradeStorageAdapter {
   }
 }
 
-async function registerPairInChips(client: SheetsClient, spreadsheetId: string, pair: string): Promise<void> {
+async function registerPairForContext(ctx: SessionContext, pair: string): Promise<void> {
   const normalizedPair = pair.trim()
   if (!normalizedPair) return
   try {
-    const chipsResponse = await client.spreadsheets.values.get({
-      spreadsheetId,
-      range: 'Chips!A:ZZ',
-      majorDimension: 'COLUMNS',
+    const { store } = await resolveJournalConfigurationForContext(ctx, {
+      requireWritableSpreadsheet: true,
     })
-
-    const columns = chipsResponse.data.values || []
-    const pairsColIndex = columns.findIndex((col: unknown[]) =>
-      ['pairs', 'pair'].includes(String(col[0] ?? '').trim().toLowerCase())
-    )
-
-    if (pairsColIndex === -1) return
-
-    const pairsCol = columns[pairsColIndex]
-    const existingPairs = pairsCol.slice(1).map((p: unknown) => String(p ?? '').trim().toLowerCase())
-    if (existingPairs.includes(normalizedPair.toLowerCase())) return
-
-    const colLetter = getColumnLetter(pairsColIndex)
-    const nextRow = pairsCol.length + 1
-    await client.spreadsheets.values.update({
-      spreadsheetId,
-      range: `Chips!${colLetter}${nextRow}`,
-      valueInputOption: 'USER_ENTERED',
-      requestBody: { values: [[normalizedPair]] },
-    })
+    await store.registerPair(normalizedPair)
   } catch (chipError: unknown) {
-    console.warn('[Trades POST] Failed to update Chips sheet with new pair:', getErrorMessage(chipError))
+    console.warn('[Trades POST] Failed to register pair in Journal configuration:', getErrorMessage(chipError))
   }
 }
 
@@ -176,7 +155,7 @@ export async function resolveTradeRepositoryForContext(
       })
     ),
     isDemoOrGuest: false,
-    registerNewPair: (pair: string) => registerPairInChips(client, spreadsheetId, pair),
+    registerNewPair: (pair: string) => registerPairForContext(ctx, pair),
     getDriveMediaClient: getDriveClient ? () => getDriveClient() : undefined,
   }
 }

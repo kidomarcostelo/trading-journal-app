@@ -1,67 +1,15 @@
 import type { Trade, ChipCategory } from '~/types'
+import { DEFAULT_DEMO_CONFIGURATION } from '../../utils/journalConfiguration'
 import { buildCreatedTrade, normalizeStringArray } from '../repositories/tradeSchema'
 
-export const DEFAULT_MOCK_CHIPS: ChipCategory[] = [
-  {
-    id: 'Strategies',
-    values: ['Breakout', 'Pullback', 'Gap & Go', 'VWAP Bounce', 'Mean Reversion', 'Trend Continuation', 'Support/Resistance']
-  },
-  {
-    id: 'Setups',
-    values: ['A+ High Probability', 'Flag Break', 'Double Bottom', 'Opening Range Breakout', 'Liquidity Sweep', 'Retest']
-  },
-  {
-    id: 'Emotions',
-    values: ['Disciplined', 'Calm & Patient', 'Slight FOMO', 'Hesitant', 'Confident', 'Revenge Tendency', 'Fully Focused']
-  },
-  {
-    id: 'Timeframe',
-    values: ['1m', '5m', '15m', '1h', '4h', 'Daily', 'Weekly']
-  },
-  {
-    id: 'RiskProfile',
-    values: ['1R Conservative', '2R Standard', '3R+ Aggressive', 'Scaled Entry']
-  }
-]
+export const DEFAULT_MOCK_CHIPS: ChipCategory[] = DEFAULT_DEMO_CONFIGURATION.categories
 
 export const DEFAULT_MOCK_SETTINGS = {
   chip_layout: {
-    panels: [
-      { id: 'Strategies', title: 'Strategies', categories: ['Strategies'] },
-      { id: 'Setups', title: 'Setups', categories: ['Setups'] },
-      { id: 'Emotions', title: 'Emotions & Psychology', categories: ['Emotions'] },
-      { id: 'Timeframe', title: 'Timeframe', categories: ['Timeframe'] }
-    ]
+    panels: DEFAULT_DEMO_CONFIGURATION.panels,
+    visibleTradeFormChips: DEFAULT_DEMO_CONFIGURATION.visibleTradeFormChips,
   },
-  strategyChecklists: {
-    'Breakout Strategy': {
-      rules: [
-        { description: 'Daily chart in confirmed uptrend (above 20 EMA)', weight: 25, isMandatory: true },
-        { description: 'Volume on breakout > 1.5x 20-day average', weight: 25, isMandatory: true },
-        { description: 'Defined risk level & stop loss placed prior to entry', weight: 25, isMandatory: true },
-        { description: 'Risk to reward ratio >= 2:1', weight: 15, isMandatory: false },
-        { description: 'Catalyst or news confirmation aligned', weight: 10, isMandatory: false }
-      ],
-      tiers: [
-        { label: 'Tier 1 (A+)', threshold: 90 },
-        { label: 'Tier 2 (B)', threshold: 75 },
-        { label: 'Tier 3 (C)', threshold: 60 }
-      ]
-    },
-    'Pullback Strategy': {
-      rules: [
-        { description: 'Key support level retested on lower volume', weight: 30, isMandatory: true },
-        { description: 'Bullish reversal candlestick pattern formed', weight: 30, isMandatory: true },
-        { description: 'Risk clearly defined below support swing low', weight: 20, isMandatory: true },
-        { description: 'Market index (SPY/QQQ) confirming direction', weight: 20, isMandatory: false }
-      ],
-      tiers: [
-        { label: 'Tier 1 (A+)', threshold: 85 },
-        { label: 'Tier 2 (B)', threshold: 70 },
-        { label: 'Tier 3 (C)', threshold: 50 }
-      ]
-    }
-  }
+  strategyChecklists: DEFAULT_DEMO_CONFIGURATION.strategyChecklists,
 }
 
 export function getMockTrades(): Trade[] {

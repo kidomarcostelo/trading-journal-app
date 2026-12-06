@@ -7,13 +7,33 @@ export interface ChipOption {
   color?: string // Optional, as we might just have string values now
 }
 
-export interface ChipCategory {
+export interface TagCategory {
   id: string // The header name (e.g., "Strategies")
   values: string[] // The column values
 }
 
+export type ChipCategory = TagCategory
+
 // Deprecating the old ChipConfig for now, or aliasing it
-export type ChipConfig = ChipCategory
+export type ChipConfig = TagCategory
+
+export interface JournalPanelConfig {
+  id: string
+  title: string
+  categories: string[]
+}
+
+export interface StrategyChecklistEntry {
+  rules: ChecklistRule[]
+  tiers: TierThreshold[]
+}
+
+export interface JournalConfiguration {
+  categories: TagCategory[]
+  panels: JournalPanelConfig[]
+  visibleTradeFormChips: string[]
+  strategyChecklists: StrategyChecklistConfig
+}
 
 export type TradeEntry = Partial<Trade> & Record<string, any>
 
