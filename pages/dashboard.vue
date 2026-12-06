@@ -13,13 +13,15 @@ import {
   X,
   ClipboardCheck
 } from 'lucide-vue-next'
-import type { ChipCategory, Trade, TradePatch } from '~/types'
+import type { ChipCategory, Trade } from '~/types'
 import SaveControls from '~/components/ui/SaveControls.vue'
 import DeleteConfirmationModal from '~/components/ui/DeleteConfirmationModal.vue'
 import FloatingChecklist from '~/components/FloatingChecklist.vue'
 import { useUI } from '~/composables/useUI'
 import { useSettings } from '~/composables/useSettings'
 import { useSessionContext } from '~/composables/useSessionContext'
+import { useTradeWorkspace } from '~/composables/useTradeWorkspace'
+import { useDuration } from '~/composables/useDuration'
 
 const { activeTab } = useUI()
 const { settings, fetchSettings, isLoading: isSettingsLoading } = useSettings()
@@ -39,33 +41,46 @@ onMounted(async () => {
   await Promise.all([loadSessionContext(), fetchSettings()])
 })
 
-// Deletion State
-const showDeleteModal = ref(false)
-const isDeletingTrade = ref(false)
-const tradeToDeleteId = ref<string | null>(null)
+const { getDuration } = useDuration()
 
-// Fetch Trades & Config
 const { data: trades, refresh, pending } = await useFetch<Trade[]>('/api/trades')
 const { data: config, refresh: refreshConfig } = await useFetch<ChipCategory[]>('/api/config')
 
-// Unified Trade Logic
-import { useTrades } from '~/composables/useTrades'
-import { useAutoSave } from '~/composables/useAutoSave'
-import { useToast } from '~/composables/useToast'
-import { useDuration } from '~/composables/useDuration'
+const tradesListRef = computed<Trade[]>({
+  get: () => trades.value || [],
+  set: (next) => {
+    trades.value = next
+  },
+})
 
-const { addToast } = useToast()
-const { getDuration } = useDuration()
-
-const { 
-  filterPeriod, 
+const {
+  saveMode,
+  dirtyTradeIds,
+  isDirty,
+  isLoading,
+  isDeleting: isDeletingTrade,
+  activeTrade,
+  analyticsTrades,
+  filterPeriod,
   startDate,
   endDate,
   customRangeLabel,
-  sortBy, 
-  sortDir, 
-  filteredTrades 
-} = useTrades(computed(() => trades.value || []))
+  sortBy,
+  sortDir,
+  filteredTrades,
+  updateActiveTrade,
+  setChecklistValidity,
+  selectTrade: workspaceSelectTrade,
+  triggerSave,
+  deleteTrade,
+  handleBeforeJournalSwitch,
+  resetForJournalSwitch,
+  dispose,
+} = useTradeWorkspace({ trades: tradesListRef })
+
+// Deletion modal target
+const showDeleteModal = ref(false)
+const tradeToDeleteId = ref<string | null>(null)
 
 const showCalendar = ref(false)
 watch(filterPeriod, (newVal) => {
@@ -80,15 +95,10 @@ const handleFilterClick = () => {
 
 const activeDetailTab = ref<'journal' | 'charts' | 'review' | 'analytics'>('journal')
 const showChecklist = ref(false)
-const checklistValidityByTrade = ref<Record<string, boolean>>({})
-
-const activeTrade = computed(() => {
-  return filteredTrades.value.find(t => String(t.id) === String(selectedTradeId.value))
-})
 
 // Force re-render for live duration every minute
 const now = ref(Date.now())
-let durationInterval: NodeJS.Timer | null = null
+let durationInterval: ReturnType<typeof setInterval> | null = null
 
 const tradeDuration = computed(() => {
   if (!activeTrade.value) return '--'
@@ -100,49 +110,12 @@ const tradeDuration = computed(() => {
   )
 })
 
-// Contextual Analytics: Filter by Active Trade Pair
-const analyticsTrades = computed(() => {
-  if (!activeTrade.value?.pair) return filteredTrades.value
-  const currentPair = activeTrade.value.pair.toLowerCase()
-  return filteredTrades.value.filter(t => (t.pair || '').toLowerCase() === currentPair)
-})
-
-const saveTrades = async (dirtyIds: Set<string>) => {
-  if (dirtyIds.size === 0) return
-  const tradesToSave = trades.value?.filter(t => dirtyIds.has(t.id)) || []
-  if (tradesToSave.length === 0) return
-
-  // Blocker Validation
-  const invalidTrade = tradesToSave.find(t => checklistValidityByTrade.value[t.id] === false)
-  if (invalidTrade) {
-    addToast({ title: 'Validation Error', message: `Trade ${invalidTrade.pair || 'entry'} is missing mandatory checklist rules.`, type: 'error' })
-    throw new Error('Checklist validation failed')
-  }
-
-  try {
-    const result = await $fetch<{ success: boolean; count: number; trades?: Trade[] }>('/api/trades/batch', {
-      method: 'PUT',
-      body: tradesToSave
-    })
-    if (Array.isArray(result.trades) && trades.value) {
-      const updatedById = new Map(result.trades.map(t => [t.id, t]))
-      trades.value = trades.value.map(t => updatedById.get(t.id) ?? t)
-    }
-    addToast({ title: 'Success', message: `${result.count} trade(s) saved`, type: 'success' })
-  } catch (err) {
-    addToast({ title: 'Error', message: 'Failed to save trades', type: 'error' })
-    throw err
-  }
-}
-
-const { saveMode, isDirty, dirtyTradeIds, isLoading, trackChange, triggerSave, onNavigate } = useAutoSave(saveTrades)
-
 watch(() => journalSwitchEpoch.value, async () => {
   if (trades?.value) trades.value = []
   if (config?.value) config.value = []
-  checklistValidityByTrade.value = {}
-  dirtyTradeIds?.value?.clear?.()
-  selectedTradeId.value = null
+  showDeleteModal.value = false
+  tradeToDeleteId.value = null
+  resetForJournalSwitch()
   isCreatingTrade.value = false
   await Promise.all([
     refresh?.(),
@@ -153,35 +126,30 @@ watch(() => journalSwitchEpoch.value, async () => {
 
 let unregisterBeforeJournalSwitch: (() => void) | null = null
 
-const handleTradeUpdate = (fieldsToUpdate: TradePatch) => {
-  if (!activeTrade.value || !trades.value) return
-  const index = trades.value.findIndex(t => String(t.id) === String(selectedTradeId.value))
-  if (index !== -1) {
-    const currentTrade = trades.value[index]
-    const processedUpdates = processTradeUpdate(currentTrade, fieldsToUpdate)
-    const mergedTags = processedUpdates.tags
-      ? { ...(currentTrade.tags || {}), ...processedUpdates.tags }
-      : currentTrade.tags
-
-    trades.value[index] = {
-      ...currentTrade,
-      ...processedUpdates,
-      ...(mergedTags ? { tags: mergedTags } : {}),
-    } as Trade
-    trackChange(currentTrade.id)
+const selectTrade = async (id: string) => {
+  try {
+    await workspaceSelectTrade(id)
+    isCreatingTrade.value = false
+  } catch {
+    // Save / checklist validation failure already surfaced by TradeWorkspace
   }
 }
 
-const handleChecklistValidity = (valid: boolean) => {
-  if (!activeTrade.value) return
-  checklistValidityByTrade.value[activeTrade.value.id] = valid
+const startCreateTrade = async () => {
+  try {
+    await workspaceSelectTrade(null)
+    isCreatingTrade.value = true
+  } catch {
+    // Save / checklist validation failure already surfaced by TradeWorkspace
+  }
 }
 
-const selectTrade = async (id: string) => {
-  if (selectedTradeId.value === id) return
-  await onNavigate()
-  isCreatingTrade.value = false
-  selectedTradeId.value = id
+const handleManualSave = async () => {
+  try {
+    await triggerSave()
+  } catch {
+    // Save / checklist validation failure already surfaced by TradeWorkspace
+  }
 }
 
 const handleTradeCreated = async (newTrade?: Partial<Trade>) => {
@@ -197,21 +165,18 @@ const confirmDelete = (id: string) => {
   showDeleteModal.value = true
 }
 
+const closeDeleteModal = () => {
+  showDeleteModal.value = false
+  tradeToDeleteId.value = null
+}
+
 const executeDelete = async () => {
   if (!tradeToDeleteId.value) return
-  isDeletingTrade.value = true
   try {
-    await $fetch('/api/trades', { method: 'DELETE', query: { id: tradeToDeleteId.value } })
-    addToast({ title: 'Deleted', message: 'Trade removed', type: 'success' })
-    if (trades.value) {
-      trades.value = trades.value.filter(t => String(t.id) !== String(tradeToDeleteId.value))
-    }
-    selectedTradeId.value = trades.value?.[0]?.id?.toString() || null
-    showDeleteModal.value = false
-  } catch (err) {
-    addToast({ title: 'Error', message: 'Failed to delete trade', type: 'error' })
-  } finally {
-    isDeletingTrade.value = false
+    await deleteTrade(tradeToDeleteId.value)
+    closeDeleteModal()
+  } catch {
+    // Error notification handled inside TradeWorkspace
   }
 }
 
@@ -254,20 +219,7 @@ onMounted(() => {
   window.addEventListener('mousemove', doListResize)
   window.addEventListener('mouseup', stopListResize)
   durationInterval = setInterval(() => { now.value = Date.now() }, 60000)
-  unregisterBeforeJournalSwitch = registerBeforeJournalSwitch(async () => {
-    if (!isDirty.value) return true
-    if (saveMode.value === 'auto' || saveMode.value === 'navigation') {
-      await triggerSave()
-      return true
-    }
-    const discard = typeof window !== 'undefined' && typeof window.confirm === 'function'
-      ? window.confirm('You have unsaved changes in this Journal. Switch Journals and discard unsaved edits?')
-      : false
-    if (discard) {
-      dirtyTradeIds?.value?.clear?.()
-    }
-    return discard
-  })
+  unregisterBeforeJournalSwitch = registerBeforeJournalSwitch(handleBeforeJournalSwitch)
 })
 
 onUnmounted(() => {
@@ -275,6 +227,7 @@ onUnmounted(() => {
   window.removeEventListener('mouseup', stopListResize)
   if (durationInterval) clearInterval(durationInterval)
   unregisterBeforeJournalSwitch?.()
+  dispose()
 })
 </script>
 
@@ -301,7 +254,7 @@ onUnmounted(() => {
             <button @click="() => refresh()" class="p-1.5 text-terminal-text/60 hover:text-terminal-highlight transition-all" :disabled="pending">
               <RefreshCw :class="['w-4 h-4', pending ? 'animate-spin' : '']" />
             </button>
-            <button v-if="!isListCollapsed" @click="isCreatingTrade = true; selectedTradeId = null" class="p-1.5 text-terminal-accent hover:bg-terminal-accent/10 rounded-md transition-all">
+            <button v-if="!isListCollapsed" @click="startCreateTrade" class="p-1.5 text-terminal-accent hover:bg-terminal-accent/10 rounded-md transition-all">
               <PlusCircle class="w-4 h-4" />
             </button>
           </div>
@@ -433,7 +386,7 @@ onUnmounted(() => {
         
         <div v-if="activeDetailTab === 'journal'" class="space-y-4">
            <CollapsibleSection title="Trade Data">
-             <TradeDataTable :trade="activeTrade" :config="config || []" @update="handleTradeUpdate" />
+             <TradeDataTable :trade="activeTrade" :config="config || []" @update="updateActiveTrade" />
            </CollapsibleSection>
 
            <!-- Dynamic Configurable Panels -->
@@ -449,7 +402,7 @@ onUnmounted(() => {
                  :title="panel.title"
                  :categories="panel.categories"
                  :modelValue="activeTrade" 
-                 @update:modelValue="handleTradeUpdate" 
+                 @update:modelValue="updateActiveTrade" 
                />
                <div v-else class="text-sm text-terminal-text/60 animate-pulse">Loading categories...</div>
              </CollapsibleSection>
@@ -459,9 +412,9 @@ onUnmounted(() => {
            </div>
         </div>
         <div v-else-if="activeDetailTab === 'charts'" class="space-y-4">
-           <CollapsibleSection title="Screenshots"><TradeScreenshots :trade="activeTrade" @update="handleTradeUpdate" /></CollapsibleSection>
+           <CollapsibleSection title="Screenshots"><TradeScreenshots :trade="activeTrade" @update="updateActiveTrade" /></CollapsibleSection>
         </div>
-        <div v-else-if="activeDetailTab === 'review'"><TradeReview :trade="activeTrade" :config="config || []" @update="handleTradeUpdate" /></div>
+        <div v-else-if="activeDetailTab === 'review'"><TradeReview :trade="activeTrade" :config="config || []" @update="updateActiveTrade" /></div>
         <div v-else-if="activeDetailTab === 'analytics'">
           <AnalyticsDashboard :trades="analyticsTrades" />
         </div>
@@ -516,10 +469,10 @@ onUnmounted(() => {
       </div>
     </main>
 
-        <SaveControls v-if="selectedTradeId" v-model="saveMode" :is-dirty="isDirty" :is-loading="isLoading" :dirty-count="dirtyTradeIds.size" @save="triggerSave" />
+        <SaveControls v-if="activeTrade" v-model="saveMode" :is-dirty="isDirty" :is-loading="isLoading" :dirty-count="dirtyTradeIds.size" @save="handleManualSave" />
 
         <!-- Floating Checklist Widget -->
-        <div v-if="selectedTradeId" class="fixed bottom-24 right-6 z-40 flex flex-col items-end">
+        <div v-if="activeTrade" class="fixed bottom-24 right-6 z-40 flex flex-col items-end">
           <transition
             enter-active-class="transition duration-200 ease-out"
             enter-from-class="transform translate-y-4 opacity-0"
@@ -530,12 +483,13 @@ onUnmounted(() => {
           >
             <div v-if="showChecklist" class="mb-4">
               <FloatingChecklist 
+                :key="activeTrade.id"
                 :modelValue="activeTrade?.checklistRulesChecked || []"
                 :strategy="activeTrade?.tags?.['Entry Strategies'] || activeTrade?.tags?.Strategies"
-                @update:modelValue="(val) => handleTradeUpdate({ checklistRulesChecked: val })"
-                @update:score="(score) => handleTradeUpdate({ checklistScore: score })"
-                @update:tier="(tier) => handleTradeUpdate({ tier: tier })"
-                @update:isValid="handleChecklistValidity"
+                @update:modelValue="(val) => updateActiveTrade({ checklistRulesChecked: val })"
+                @update:score="(score) => updateActiveTrade({ checklistScore: score })"
+                @update:tier="(tier) => updateActiveTrade({ tier: tier })"
+                @update:isValid="setChecklistValidity"
               />
             </div>
           </transition>
@@ -553,7 +507,7 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <DeleteConfirmationModal :is-open="showDeleteModal" :is-deleting="isDeletingTrade" @close="showDeleteModal = false" @confirm="executeDelete" />
+        <DeleteConfirmationModal :is-open="showDeleteModal" :is-deleting="isDeletingTrade" @close="closeDeleteModal" @confirm="executeDelete" />
 
       </div>
 

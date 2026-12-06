@@ -38,9 +38,12 @@ vi.stubGlobal('useFetch', vi.fn().mockImplementation((url) => {
   return { data: ref(null) }
 }))
 
-// Mock useState
-vi.stubGlobal('useState', vi.fn((key, init) => {
-  return { value: init ? init() : null }
+const stateStore = new Map<string, ReturnType<typeof ref>>()
+vi.stubGlobal('useState', vi.fn((key: string, init?: () => unknown) => {
+  if (!stateStore.has(key)) {
+    stateStore.set(key, ref(init ? init() : null))
+  }
+  return stateStore.get(key)
 }))
 
 // Mock nuxt-auth-utils
@@ -52,34 +55,6 @@ vi.stubGlobal('useUserSession', vi.fn().mockReturnValue({
 // Mock $fetch
 const mockFetch = vi.fn()
 vi.stubGlobal('$fetch', mockFetch)
-
-// Mock composables
-vi.mock('~/composables/useTrades', () => ({
-  useTrades: vi.fn((trades) => ({
-    filterPeriod: ref('week'),
-    sortBy: ref('Date'),
-    sortDir: ref('desc'),
-    filteredTrades: computed(() => trades.value)
-  }))
-}))
-
-vi.mock('~/composables/useAutoSave', () => ({
-  useAutoSave: vi.fn(() => ({
-    saveMode: ref('auto'),
-    isDirty: ref(false),
-    dirtyTradeIds: ref(new Set()),
-    isLoading: ref(false),
-    trackChange: vi.fn(),
-    triggerSave: vi.fn(),
-    onNavigate: vi.fn()
-  }))
-}))
-
-vi.mock('~/composables/useToast', () => ({
-  useToast: vi.fn(() => ({
-    addToast: vi.fn()
-  }))
-}))
 
 vi.mock('~/composables/useDuration', () => ({
   useDuration: vi.fn(() => ({
@@ -124,6 +99,7 @@ const mountSuspense = () => {
 
 describe('Index Page - Deletion Logic', () => {
   beforeEach(() => {
+    stateStore.clear()
     vi.clearAllMocks()
     mockTradesData.value = [{ id: '1', pair: 'BTC/USD', status: 'Open' }, { id: '2', pair: 'ETH/USD', status: 'Closed' }]
   })

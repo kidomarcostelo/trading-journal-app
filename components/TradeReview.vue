@@ -65,11 +65,6 @@ const tacticalSkillOptions = computed(() => {
   const cat = findCategory([lookup, lookup.replace('Game', 'Skill')])
   return cat ? cat.values : []
 })
-
-const handleScreenshotsUpdate = (data: TradePatch) => {
-  Object.assign(form.value, data)
-  emit('update', data)
-}
 </script>
 
 <template>
@@ -146,7 +141,7 @@ const handleScreenshotsUpdate = (data: TradePatch) => {
     <!-- Reused Screenshot/Journal Component -->
     <TradeScreenshots
       :trade="form"
-      @update="handleScreenshotsUpdate"
+      @update="(data) => emit('update', data)"
     />
 
     <!-- Review Journal (Full Width) -->

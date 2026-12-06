@@ -37,17 +37,6 @@ watch(() => props.modelValue, (newVal) => {
   checkedRules.value = new Set(newVal)
 }, { deep: true })
 
-const toggleRule = (description: string) => {
-  const newSet = new Set(checkedRules.value)
-  if (newSet.has(description)) {
-    newSet.delete(description)
-  } else {
-    newSet.add(description)
-  }
-  checkedRules.value = newSet
-  emit('update:modelValue', Array.from(newSet))
-}
-
 const currentScore = computed(() => {
   return checklistRules.value.reduce((score, rule) => {
     if (checkedRules.value.has(rule.description)) {
@@ -81,12 +70,23 @@ const currentTier = computed(() => {
   return null // Did not meet any tier
 })
 
-// Emit updates whenever calculations change
-watch([currentScore, currentTier, isValid], () => {
+const toggleRule = (description: string) => {
+  const newSet = new Set(checkedRules.value)
+  if (newSet.has(description)) {
+    newSet.delete(description)
+  } else {
+    newSet.add(description)
+  }
+  checkedRules.value = newSet
+  emit('update:modelValue', Array.from(newSet))
   emit('update:score', currentScore.value)
   emit('update:tier', currentTier.value)
-  emit('update:isValid', isValid.value)
-}, { immediate: true })
+}
+
+// Report validation state synchronously on mount/prop/rule changes without mutating trade score/tier
+watch(isValid, (valid) => {
+  emit('update:isValid', valid)
+}, { immediate: true, flush: 'sync' })
 
 </script>
 
