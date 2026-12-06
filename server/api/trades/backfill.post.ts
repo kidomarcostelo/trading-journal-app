@@ -6,18 +6,36 @@ import {
   resolveSessionContext,
   rethrowSessionError,
 } from '../../session/sessionContext'
-import { getHistoricalHighLow } from '~/server/utils/marketData'
+import {
+  defaultMarketDataAdapter,
+  normalizeMarketSymbol,
+  type MarketDataAdapter,
+} from '~/server/utils/marketData'
 import type { TradePatch } from '~/types'
+import { isClosedTrade } from '~/utils/analytics'
 
-export async function runBackfillForRepository(repo: TradeRepository) {
+function normalizeTradeDirection(direction?: string): 'long' | 'short' | null {
+  const normalized = String(direction || '').trim().toLowerCase()
+  if (normalized === 'long' || normalized === 'buy') return 'long'
+  if (normalized === 'short' || normalized === 'sell') return 'short'
+  return null
+}
+
+export async function runBackfillForRepository(
+  repo: TradeRepository,
+  marketDataAdapter: MarketDataAdapter = defaultMarketDataAdapter
+) {
   const trades = await repo.list()
 
   const toBackfill = trades.filter(t => {
-    const status = String(t.status || '').toLowerCase()
-    const hasDates = Boolean(t.date && t.exitDate)
-    const hasEntryPrice = t.entryPrice !== undefined && !isNaN(t.entryPrice)
-    const isMissingMetrics = t.mae === undefined || t.mfe === undefined
-    return status === 'closed' && hasDates && hasEntryPrice && isMissingMetrics
+    const startDate = t.date || t.createdAt
+    const hasDates = Boolean(startDate && t.exitDate)
+    const hasEntryPrice = t.entryPrice !== undefined && t.entryPrice !== null && Number.isFinite(Number(t.entryPrice))
+    const hasDirection = normalizeTradeDirection(t.direction) !== null
+    const hasPair = Boolean(normalizeMarketSymbol(t.pair || ''))
+    const isMissingMetrics =
+      t.mae === undefined || t.mae === null || t.mfe === undefined || t.mfe === null
+    return isClosedTrade(t) && hasDates && hasEntryPrice && hasDirection && hasPair && isMissingMetrics
   })
 
   if (toBackfill.length === 0) {
@@ -28,32 +46,31 @@ export async function runBackfillForRepository(repo: TradeRepository) {
 
   for (const trade of toBackfill) {
     try {
-      const pair = trade.pair || ''
-      const start = trade.date || ''
+      const symbol = normalizeMarketSymbol(trade.pair || '')
+      const start = trade.date || trade.createdAt || ''
       const end = trade.exitDate || ''
       const entryPrice = Number(trade.entryPrice)
-      const direction = String(trade.direction || '').toLowerCase()
+      const direction = normalizeTradeDirection(trade.direction)
 
-      if (!pair || !start || !end || isNaN(entryPrice)) continue
+      if (!symbol || !start || !end || !Number.isFinite(entryPrice) || !direction) continue
 
-      const { high, low } = await getHistoricalHighLow(pair, start, end)
+      const { high, low } = await marketDataAdapter.getHistoricalHighLow(symbol, start, end)
 
-      let mae = 0
-      let mfe = 0
+      const mae = direction === 'long'
+        ? Math.max(0, entryPrice - low)
+        : Math.max(0, high - entryPrice)
+      const mfe = direction === 'long'
+        ? Math.max(0, high - entryPrice)
+        : Math.max(0, entryPrice - low)
 
-      if (direction === 'long' || direction === 'buy') {
-        mae = Math.max(0, entryPrice - low)
-        mfe = Math.max(0, high - entryPrice)
-      } else if (direction === 'short' || direction === 'sell') {
-        mae = Math.max(0, high - entryPrice)
-        mfe = Math.max(0, entryPrice - low)
+      const patch: { id: string } & TradePatch = { id: trade.id }
+      if (trade.mae === undefined || trade.mae === null) {
+        patch.mae = Number(mae.toFixed(4))
       }
-
-      updates.push({
-        id: trade.id,
-        mae: Number(mae.toFixed(2)),
-        mfe: Number(mfe.toFixed(2)),
-      })
+      if (trade.mfe === undefined || trade.mfe === null) {
+        patch.mfe = Number(mfe.toFixed(4))
+      }
+      updates.push(patch)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unknown error'
       console.error(`[Backfill] Error processing trade ${trade.id}:`, msg)

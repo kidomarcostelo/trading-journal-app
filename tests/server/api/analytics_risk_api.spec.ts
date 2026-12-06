@@ -71,9 +71,9 @@ describe('Analytics Risk API (in-process via SessionContext)', () => {
     expect(result.equityCurve.length).toBe(3)
   })
 
-  it('uses default riskPerTrade if query params are missing', async () => {
+  it('uses default riskPerTrade and initialBalance if query params are missing or empty strings', async () => {
     const { getQuery } = await import('h3')
-    ;(getQuery as any).mockReturnValue({})
+    ;(getQuery as any).mockReturnValue({ initialBalance: '', riskPerTrade: '' })
 
     const repo = createTradeRepository(new InMemoryTradeAdapter())
     vi.mocked(repoContextMod.resolveTradeRepositoryForContext).mockResolvedValue({
@@ -82,6 +82,8 @@ describe('Analytics Risk API (in-process via SessionContext)', () => {
     })
 
     const result = await handler({ context: {} } as H3Event)
+    expect(result.metrics.initialBalance).toBe(10000)
     expect(result.metrics.riskPerTrade).toBe(0.02)
+    expect(result.riskOfRuin).toBe(0)
   })
 })

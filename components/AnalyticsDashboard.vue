@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, watch } from 'vue'
+import { computed, ref } from 'vue'
 import type { Trade } from '~/types'
 import { useAnalytics } from '~/composables/useAnalytics'
 import { useDuration } from '~/composables/useDuration'
@@ -18,37 +18,16 @@ const props = withDefaults(defineProps<{
   riskPerTrade: 0.02
 })
 
-const { 
-  calculateProfitFactor, 
-  calculateWinRate, 
-  calculateExpectancy, 
-  calculateAverageRMultiple,
-  calculateAverageHoldingTime,
-  calculateBehavioralStats,
-  fetchRiskData,
-  parseNumber,
-  isClosed
-} = useAnalytics()
+const { calculateSummaryMetrics, calculateRiskOverview } = useAnalytics()
 
 const { addToast } = useToast()
 const { formatDuration } = useDuration()
 
 const isBackfilling = ref(false)
-const equityCurve = ref<{ date: string, equity: number }[]>([])
 
-const loadRiskData = async () => {
-  try {
-    const data = await fetchRiskData(props.initialBalance, props.riskPerTrade)
-    if (data.equityCurve) {
-      equityCurve.value = data.equityCurve
-    }
-  } catch (err) {
-    console.error('Failed to load equity curve:', err)
-  }
-}
-
-onMounted(loadRiskData)
-watch(() => props.trades, loadRiskData, { deep: true })
+const equityCurve = computed(() =>
+  calculateRiskOverview(props.trades || [], props.initialBalance, props.riskPerTrade).equityCurve
+)
 
 const handleBackfill = async () => {
   isBackfilling.value = true
@@ -64,10 +43,11 @@ const handleBackfill = async () => {
         type: 'success'
       })
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'An error occurred during backfill.'
     addToast({
       title: 'Backfill Failed',
-      message: err.message || 'An error occurred during backfill.',
+      message,
       type: 'error'
     })
   } finally {
@@ -76,27 +56,16 @@ const handleBackfill = async () => {
 }
 
 const metrics = computed(() => {
-  const profitFactor = calculateProfitFactor(props.trades)
-  const winRate = calculateWinRate(props.trades)
-  const expectancy = calculateExpectancy(props.trades)
-  const avgR = calculateAverageRMultiple(props.trades)
-  const behavior = calculateBehavioralStats(props.trades)
-  const holdingTime = calculateAverageHoldingTime(props.trades)
-
-  // Calculate Total Net PnL and Closed trades properly using exported helpers
-  const closedTrades = props.trades.filter(isClosed)
-  
-  const totalPnL = closedTrades.reduce((sum, t) => sum + parseNumber(t.pnl), 0)
-
+  const summary = calculateSummaryMetrics(props.trades || [])
   return {
-    profitFactor,
-    winRate,
-    expectancy,
-    avgR,
-    behavior,
-    holdingTime,
-    totalPnL: Number(totalPnL.toFixed(2)),
-    closedCount: closedTrades.length
+    profitFactor: summary.profitFactor,
+    winRate: summary.winRate,
+    expectancy: summary.expectancy,
+    avgR: summary.averageRMultiple,
+    behavior: summary.behavioral,
+    holdingTime: summary.holdingTime,
+    totalPnL: summary.totalPnL,
+    closedCount: summary.closedCount
   }
 })
 
@@ -239,7 +208,7 @@ const sortedMentalCategories = computed(() => {
 
     <div class="mt-8 pt-8 border-t border-terminal-gray/20">
       <h3 class="text-xs font-bold uppercase tracking-widest text-terminal-text/40 mb-4 ml-1">Risk & Drawdown</h3>
-      <RiskDashboard :trades="props.trades" :initial-balance="10000" :risk-per-trade="0.02" />
+      <RiskDashboard :trades="props.trades" :initial-balance="props.initialBalance" :risk-per-trade="props.riskPerTrade" />
     </div>
 
     <!-- Charts -->

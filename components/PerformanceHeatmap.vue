@@ -1,45 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Trade } from '~/types'
+import { useAnalytics } from '~/composables/useAnalytics'
 
 const props = defineProps<{
   trades: Trade[]
 }>()
 
-const heatmapData = computed(() => {
-  // Group by Day of Week vs Week of Month or something similar
-  // For simplicity, let's do Day of Week (X) vs Market/Month (Y) or just a calendar-like grid
-  
-  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-  const data: { name: string, data: { x: string, y: number }[] }[] = []
+const { buildDailyHeatmapSeries } = useAnalytics()
 
-  // Initialize
-  days.forEach(day => {
-    data.push({ name: day, data: [] })
-  })
-
-  // Group trades by day and calculate total PnL
-  // This is a placeholder for a more complex calendar logic
-  // For now, let's just show Day of Week performance
-  
-  const dailyPnL: Record<string, number> = {}
-  props.trades.forEach(t => {
-    if (!t.pnl || t.status !== 'Closed') return
-    const date = new Date(t.date || t.createdAt || '')
-    if (isNaN(date.getTime())) return
-    
-    const dayName = days[date.getDay()]
-    dailyPnL[dayName] = (dailyPnL[dayName] || 0) + Number(t.pnl)
-  })
-
-  return days.map(day => ({
-    name: day,
-    data: [{
-      x: 'PnL',
-      y: Math.round(dailyPnL[day] || 0)
-    }]
-  }))
-})
+const heatmapData = computed(() => buildDailyHeatmapSeries(props.trades || []))
 
 const chartOptions = computed(() => ({
   chart: {

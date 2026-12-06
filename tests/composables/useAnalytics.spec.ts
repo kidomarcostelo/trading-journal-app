@@ -174,4 +174,63 @@ describe('useAnalytics', () => {
     expect(stats.tacticalCategoryDistribution).toEqual({ 'A Game': 1, Untagged: 1 })
     expect(stats.tacticalSkillFrequency).toEqual({ 'Clean entry': 1 })
   })
+
+  it('computes unified summary metrics, in-process risk overview, and local-calendar heatmap series on canonical trades', () => {
+    const {
+      calculateSummaryMetrics,
+      calculateRiskOverview,
+      buildDailyHeatmapSeries,
+    } = useAnalytics()
+
+    // Monday 2024-01-08, Wednesday 2024-01-10, plus Open trade that MUST NOT pollute realized metrics
+    const trades: Trade[] = [
+      { ...baseTrade, id: '1', status: 'Closed', pnl: 300, risk: 100, date: '2024-01-08', createdAt: '2024-01-08' },
+      { ...baseTrade, id: '2', status: 'closed', pnl: -100, risk: 100, date: '2024-01-10', createdAt: '2024-01-10' },
+      { ...baseTrade, id: '3', status: 'Open', pnl: 999, risk: 100, date: '2024-01-11', createdAt: '2024-01-11' },
+    ]
+
+    const summary = calculateSummaryMetrics(trades)
+    expect(summary.closedCount).toBe(2)
+    expect(summary.totalPnL).toBe(200)
+    expect(summary.winRate).toBe(50)
+    expect(summary.profitFactor).toBe(3)
+    expect(summary.expectancy).toBe(100)
+
+    const risk = calculateRiskOverview(trades, 10000, 0.02)
+    expect(risk.equityCurve).toEqual([
+      { date: 'Initial', equity: 10000 },
+      { date: '2024-01-08', equity: 10300 },
+      { date: '2024-01-10', equity: 10200 },
+    ])
+    expect(risk.maxDrawdown).toBeCloseTo((100 / 10300) * 100, 1)
+    expect(risk.maxConsecutiveLosses).toBe(1)
+    expect(risk.riskOfRuin).toBeLessThan(0.05)
+
+    const heatmap = buildDailyHeatmapSeries(trades)
+    const mon = heatmap.find(d => d.name === 'Mon')
+    const wed = heatmap.find(d => d.name === 'Wed')
+    const thu = heatmap.find(d => d.name === 'Thu')
+    expect(mon?.data[0].y).toBe(300)
+    expect(wed?.data[0].y).toBe(-100)
+    expect(thu?.data[0].y).toBe(0) // Open trade excluded!
+
+    // Empty / blank-PnL closed trade consistency
+    const emptyRisk = calculateRiskOverview([], 10000, 0.02)
+    expect(emptyRisk.riskOfRuin).toBe(0)
+    expect(emptyRisk.maxDrawdown).toBe(0)
+
+    const withBlankPnl: Trade[] = [
+      { ...baseTrade, id: '1', status: 'Closed', pnl: 100, date: '2024-01-08', createdAt: '2024-01-08' },
+      { ...baseTrade, id: '2', status: 'Closed', pnl: undefined, date: '2024-01-09', createdAt: '2024-01-09' },
+    ]
+    const summaryWithBlank = calculateSummaryMetrics(withBlankPnl)
+    const riskWithBlank = calculateRiskOverview(withBlankPnl, 10000, 0.02)
+    expect(summaryWithBlank.winRate).toBe(50)
+    expect(riskWithBlank.metrics.winRate).toBe(0.5)
+    expect(riskWithBlank.equityCurve).toEqual([
+      { date: 'Initial', equity: 10000 },
+      { date: '2024-01-08', equity: 10100 },
+      { date: '2024-01-09', equity: 10100 },
+    ])
+  })
 })

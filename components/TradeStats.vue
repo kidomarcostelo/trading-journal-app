@@ -1,26 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Trade } from '~/types'
+import { useAnalytics } from '~/composables/useAnalytics'
 
 const props = defineProps<{
   trades: Trade[]
 }>()
 
+const { calculateSummaryMetrics } = useAnalytics()
+
 const stats = computed(() => {
-  if (!props.trades || props.trades.length === 0) {
-    return { count: 0, pnl: 0, winRate: 0 }
-  }
-
-  const closedTrades = props.trades.filter(t => String(t.status || '').toLowerCase() === 'closed')
-  const count = closedTrades.length
-  const pnl = props.trades.reduce((sum, t) => sum + Number(t.pnl ?? 0), 0)
-  const wins = closedTrades.filter(t => Number(t.pnl ?? 0) > 0).length
-  const winRate = closedTrades.length > 0 ? (wins / closedTrades.length) * 100 : 0
-
+  const summary = calculateSummaryMetrics(props.trades || [])
   return {
-    count,
-    pnl: pnl.toFixed(2),
-    winRate: winRate.toFixed(1),
+    count: summary.closedCount,
+    pnl: summary.totalPnL.toFixed(2),
+    winRate: summary.winRate.toFixed(1),
   }
 })
 </script>

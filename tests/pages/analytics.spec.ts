@@ -24,21 +24,11 @@ describe('Analytics Page', () => {
     vi.stubGlobal('useFetch', () => ({
       data: ref([
         { id: '1', pair: 'BTC/USD', pnl: 100, status: 'Closed', date: today },
-        { id: '2', pair: 'ETH/USD', pnl: 200, status: 'Closed', date: today }
+        { id: '2', pair: 'ETH/USD', pnl: 200, status: 'closed', date: today },
+        { id: '3', pair: 'SOL/USD', pnl: 999, status: 'Open', date: today }
       ]),
       refresh: vi.fn(),
       pending: ref(false)
-    }))
-
-    // Mock useAnalytics to avoid issues with missing functions or API calls
-    vi.mock('~/composables/useAnalytics', () => ({
-      useAnalytics: () => ({
-        getPairStats: () => ({ winRate: 100, pnl: 100, count: 1 }),
-        getTopProfitablePairs: () => [
-          { pair: 'BTC/USD', pnl: 100, count: 1 },
-          { pair: 'ETH/USD', pnl: 200, count: 1 }
-        ]
-      })
     }))
   })
 
@@ -72,9 +62,14 @@ describe('Analytics Page', () => {
     await pairTab.trigger('click')
     await flushPromises()
 
-    // Now shows Pair view
+    // Now shows Pair view with real computed Top 10 Profitable Pairs (excluding Open trades)
     expect(wrapper.findComponent(AnalyticsDashboard).exists()).toBe(false)
     expect(wrapper.findComponent(PairSidebar).exists()).toBe(true)
     expect(wrapper.findComponent(PairGallery).exists()).toBe(true)
+    expect(wrapper.text()).toContain('ETH/USD')
+    expect(wrapper.text()).toContain('+200')
+    expect(wrapper.text()).toContain('BTC/USD')
+    expect(wrapper.text()).toContain('+100')
+    expect(wrapper.text()).not.toContain('+999')
   })
 })
