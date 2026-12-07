@@ -273,4 +273,31 @@ describe('TradeWorkspace (deep client trade editing lifecycle)', () => {
     expect(workspace.isDirty.value).toBe(false)
     expect(workspace.selectedTradeId.value).toBeNull()
   })
+
+  it('filters workspace trades by chips in AND/OR modes and clears chip filters on journal switch', () => {
+    const trades = ref<Trade[]>([
+      makeTrade({ id: '1', pair: 'BTC/USD', pnl: 300, tags: { Strategies: ['Breakout'], Timeframe: ['1h'] } }),
+      makeTrade({ id: '2', pair: 'ETH/USD', pnl: -100, tags: { Strategies: ['Pullback'], Timeframe: ['1h'] } }),
+      makeTrade({ id: '3', pair: 'SOL/USD', pnl: 200, tags: { Strategies: ['Breakout'], Timeframe: ['4h'] } }),
+    ])
+
+    const workspace = createTradeWorkspace({
+      trades,
+      selectedTradeId: ref('1'),
+      saveBatch: vi.fn().mockResolvedValue({ count: 0 }),
+      deleteById: vi.fn().mockResolvedValue(undefined),
+    })
+
+    workspace.toggleChipFilter('Strategies', 'Breakout')
+    workspace.toggleChipFilter('Timeframe', '1h')
+    expect(workspace.activeChipCount.value).toBe(2)
+    expect(workspace.filteredTrades.value.map(t => t.id)).toEqual(['1'])
+
+    workspace.chipMatchMode.value = 'OR'
+    expect(workspace.filteredTrades.value.map(t => t.id)).toEqual(['1', '2', '3'])
+
+    workspace.resetForJournalSwitch()
+    expect(workspace.activeChipCount.value).toBe(0)
+    expect(workspace.selectedChips.value).toEqual({})
+  })
 })

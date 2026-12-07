@@ -17,6 +17,7 @@ import type { Trade } from '~/types'
 import SaveControls from '~/components/ui/SaveControls.vue'
 import DeleteConfirmationModal from '~/components/ui/DeleteConfirmationModal.vue'
 import FloatingChecklist from '~/components/FloatingChecklist.vue'
+import TradeChipFilter from '~/components/TradeChipFilter.vue'
 import { useUI } from '~/composables/useUI'
 import { useJournalConfiguration } from '~/composables/useJournalConfiguration'
 import { useSessionContext } from '~/composables/useSessionContext'
@@ -73,6 +74,10 @@ const {
   customRangeLabel,
   sortBy,
   sortDir,
+  selectedChips,
+  chipMatchMode,
+  toggleChipFilter,
+  clearChipFilters,
   filteredTrades,
   updateActiveTrade,
   setChecklistValidity,
@@ -312,6 +317,17 @@ onUnmounted(() => {
                @close="showCalendar = false"
              />
            </div>
+
+           <!-- Chip Filter Controls -->
+           <TradeChipFilter
+             v-if="config?.length"
+             :categories="config"
+             :selected-chips="selectedChips"
+             :match-mode="chipMatchMode"
+             @toggle="toggleChipFilter"
+             @update:match-mode="chipMatchMode = $event"
+             @clear="clearChipFilters"
+           />
         </div>
       </div>
       
@@ -325,6 +341,8 @@ onUnmounted(() => {
           :end-date="endDate"
           :sort-by="sortBy"
           :sort-dir="sortDir"
+          :selected-chips="selectedChips"
+          :chip-match-mode="chipMatchMode"
           @select="selectTrade"
           @delete="confirmDelete"
         />
@@ -469,6 +487,7 @@ onUnmounted(() => {
       </div>
 
       <div v-else class="p-8 max-w-4xl mx-auto text-center py-20 text-terminal-text/40">
+        <TradeStats v-if="(trades?.length || 0) > 0" :trades="filteredTrades" class="max-w-xl mx-auto mb-10 text-left" />
         <LayoutDashboard class="w-12 h-12 mx-auto mb-4 opacity-20" />
         <h3 class="text-lg font-medium">Select a trade to view details</h3>
       </div>

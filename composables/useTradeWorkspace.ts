@@ -2,7 +2,14 @@ import { computed, getCurrentScope, onScopeDispose, ref, type ComputedRef, type 
 import type { Trade, TradePatch } from '~/types'
 import { useSessionContext } from '~/composables/useSessionContext'
 import { useToast } from '~/composables/useToast'
-import { useTrades, type FilterPeriod, type SortDir, type SortField } from '~/composables/useTrades'
+import {
+  useTrades,
+  type ChipFilterSelection,
+  type ChipMatchMode,
+  type FilterPeriod,
+  type SortDir,
+  type SortField,
+} from '~/composables/useTrades'
 
 export type SaveMode = 'auto' | 'manual' | 'navigation'
 
@@ -38,6 +45,11 @@ export interface TradeWorkspace {
   customRangeLabel: ComputedRef<string>
   sortBy: Ref<SortField>
   sortDir: Ref<SortDir>
+  selectedChips: Ref<ChipFilterSelection>
+  chipMatchMode: Ref<ChipMatchMode>
+  activeChipCount: ComputedRef<number>
+  toggleChipFilter: (category: string, value: string) => void
+  clearChipFilters: () => void
   filteredTrades: ComputedRef<Trade[]>
   updateTrade: (tradeId: string, fieldsToUpdate: TradePatch) => boolean
   updateActiveTrade: (fieldsToUpdate: TradePatch) => boolean
@@ -272,6 +284,11 @@ export function createTradeWorkspace(options: CreateTradeWorkspaceOptions): Trad
     customRangeLabel,
     sortBy,
     sortDir,
+    selectedChips,
+    chipMatchMode,
+    activeChipCount,
+    toggleChipFilter,
+    clearChipFilters,
     filteredTrades,
   } = useTrades(options.trades)
 
@@ -511,6 +528,7 @@ export function createTradeWorkspace(options: CreateTradeWorkspaceOptions): Trad
     checklistValidityByTrade.clear()
     tradeRevisions.clear()
     replaceDirtySet(set => set.clear())
+    clearChipFilters()
     selectedTradeId.value = null
   }
 
@@ -537,6 +555,11 @@ export function createTradeWorkspace(options: CreateTradeWorkspaceOptions): Trad
     customRangeLabel,
     sortBy,
     sortDir,
+    selectedChips,
+    chipMatchMode,
+    activeChipCount,
+    toggleChipFilter,
+    clearChipFilters,
     filteredTrades,
     updateTrade,
     updateActiveTrade,

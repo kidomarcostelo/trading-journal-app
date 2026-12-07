@@ -62,4 +62,36 @@ describe('TradeList Filtering and Sorting', () => {
     expect(cards[1].props('trade').id).toBe('2')
     expect(cards[2].props('trade').id).toBe('3')
   })
+
+  it('filters trades by selectedChips in AND and OR modes', () => {
+    const taggedTrades = [
+      { ...mockTrades[0], tags: { Strategies: ['Breakout'], Timeframe: ['1h'] } },
+      { ...mockTrades[1], tags: { Strategies: ['Pullback'], Timeframe: ['1h'] } },
+      { ...mockTrades[2], tags: { Strategies: ['Breakout'], Timeframe: ['4h'] } },
+    ]
+
+    const andWrapper = mount(TradeList, {
+      props: {
+        trades: taggedTrades,
+        filterPeriod: 'all',
+        selectedChips: { Strategies: ['Breakout'], Timeframe: ['1h'] },
+        chipMatchMode: 'AND',
+      },
+    })
+    expect(andWrapper.text()).toContain('BTC/USD')
+    expect(andWrapper.text()).not.toContain('ETH/USD')
+    expect(andWrapper.text()).not.toContain('AAPL')
+
+    const orWrapper = mount(TradeList, {
+      props: {
+        trades: taggedTrades,
+        filterPeriod: 'all',
+        selectedChips: { Strategies: ['Breakout'], Timeframe: ['1h'] },
+        chipMatchMode: 'OR',
+      },
+    })
+    expect(orWrapper.text()).toContain('BTC/USD')
+    expect(orWrapper.text()).toContain('ETH/USD')
+    expect(orWrapper.text()).toContain('AAPL')
+  })
 })

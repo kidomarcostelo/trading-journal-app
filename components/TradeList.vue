@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { toRef, watch } from 'vue'
-import { useTrades, type FilterPeriod, type SortField, type SortDir } from '../composables/useTrades'
+import {
+  useTrades,
+  type ChipFilterSelection,
+  type ChipMatchMode,
+  type FilterPeriod,
+  type SortField,
+  type SortDir,
+} from '../composables/useTrades'
 import TradeSummaryCard from './TradeSummaryCard.vue'
 import type { Trade } from '~/types'
 
@@ -11,6 +18,8 @@ const props = defineProps<{
   endDate?: string
   sortBy?: SortField
   sortDir?: SortDir
+  selectedChips?: ChipFilterSelection
+  chipMatchMode?: ChipMatchMode
   activeId?: string | null
   collapsed?: boolean
 }>()
@@ -20,7 +29,16 @@ const emit = defineEmits<{
   (e: 'delete', id: string): void
 }>()
 
-const { filteredTrades, filterPeriod, startDate, endDate, sortBy, sortDir } = useTrades(toRef(props, 'trades'))
+const {
+  filteredTrades,
+  filterPeriod,
+  startDate,
+  endDate,
+  sortBy,
+  sortDir,
+  selectedChips,
+  chipMatchMode,
+} = useTrades(toRef(props, 'trades'))
 
 const isTradeActive = (trade: Trade) => {
   return Boolean(trade.id && String(trade.id) === String(props.activeId))
@@ -44,6 +62,14 @@ watch(() => props.sortBy, (newVal) => {
 
 watch(() => props.sortDir, (newVal) => {
   if (newVal) sortDir.value = newVal
+}, { immediate: true })
+
+watch(() => props.selectedChips, (newVal) => {
+  if (newVal) selectedChips.value = newVal
+}, { immediate: true, deep: true })
+
+watch(() => props.chipMatchMode, (newVal) => {
+  if (newVal) chipMatchMode.value = newVal
 }, { immediate: true })
 </script>
 

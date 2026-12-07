@@ -4,8 +4,10 @@ import type { Trade } from '../types'
 export type FilterPeriod = 'week' | 'month' | 'last-week' | 'last-month' | 'all' | 'custom'
 export type SortField = 'Status' | 'Date' | 'Pair'
 export type SortDir = 'asc' | 'desc'
+export type ChipMatchMode = 'AND' | 'OR'
+export type ChipFilterSelection = Record<string, string[]>
 
-function parseCalendarDate(val: string | undefined): Date | null {
+function parseCalendarDate(val?: string): Date | null {
   if (!val) return null
   const dayOnly = val.match(/^(\d{4})-(\d{2})-(\d{2})$/)
   if (dayOnly) {
@@ -15,12 +17,73 @@ function parseCalendarDate(val: string | undefined): Date | null {
   return isNaN(d.getTime()) ? null : d
 }
 
+function normalizeSelectedChipEntries(selection: ChipFilterSelection): (readonly [string, string])[] {
+  const entries: (readonly [string, string])[] = []
+  for (const [category, values] of Object.entries(selection)) {
+    for (const rawValue of values || []) {
+      const normalized = String(rawValue || '').trim().toLowerCase()
+      if (normalized) {
+        entries.push([category, normalized] as const)
+      }
+    }
+  }
+  return entries
+}
+
+function hasTradeChip(trade: Trade, category: string, normalizedValue: string): boolean {
+  const values = trade.tags?.[category]
+  if (!Array.isArray(values)) return false
+  return values.some(tag => String(tag || '').trim().toLowerCase() === normalizedValue)
+}
+
+export function matchesSelectedChips(
+  trade: Trade,
+  selection: ChipFilterSelection,
+  mode: ChipMatchMode
+): boolean {
+  const selectedEntries = normalizeSelectedChipEntries(selection)
+  if (selectedEntries.length === 0) return true
+
+  if (mode === 'OR') {
+    return selectedEntries.some(([category, value]) => hasTradeChip(trade, category, value))
+  }
+  return selectedEntries.every(([category, value]) => hasTradeChip(trade, category, value))
+}
+
 export const useTrades = (trades: Ref<Trade[]>) => {
   const filterPeriod = ref<FilterPeriod>('all')
   const startDate = ref<string>('')
   const endDate = ref<string>('')
   const sortBy = ref<SortField>('Date')
   const sortDir = ref<SortDir>('desc')
+  const selectedChips = ref<ChipFilterSelection>({})
+  const chipMatchMode = ref<ChipMatchMode>('AND')
+
+  const activeChipCount = computed(() => normalizeSelectedChipEntries(selectedChips.value).length)
+
+  const toggleChipFilter = (category: string, value: string) => {
+    const trimmedCategory = category.trim()
+    const trimmedValue = value.trim()
+    if (!trimmedCategory || !trimmedValue) return
+
+    const current = selectedChips.value[trimmedCategory] || []
+    const exists = current.includes(trimmedValue)
+    const nextValues = exists
+      ? current.filter(item => item !== trimmedValue)
+      : [...current, trimmedValue]
+
+    const nextSelection: ChipFilterSelection = { ...selectedChips.value }
+    if (nextValues.length === 0) {
+      delete nextSelection[trimmedCategory]
+    } else {
+      nextSelection[trimmedCategory] = nextValues
+    }
+    selectedChips.value = nextSelection
+  }
+
+  const clearChipFilters = () => {
+    selectedChips.value = {}
+  }
 
   const customRangeLabel = computed(() => {
     if (!startDate.value) return 'Custom Range'
@@ -83,6 +146,12 @@ export const useTrades = (trades: Ref<Trade[]>) => {
       })
     }
 
+    if (normalizeSelectedChipEntries(selectedChips.value).length > 0) {
+      result = result.filter(t =>
+        matchesSelectedChips(t, selectedChips.value, chipMatchMode.value)
+      )
+    }
+
     result.sort((a, b) => {
       let diff = 0
 
@@ -112,6 +181,11 @@ export const useTrades = (trades: Ref<Trade[]>) => {
     customRangeLabel,
     sortBy,
     sortDir,
+    selectedChips,
+    chipMatchMode,
+    activeChipCount,
+    toggleChipFilter,
+    clearChipFilters,
     filteredTrades,
   }
 }
