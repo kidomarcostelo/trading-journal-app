@@ -34,8 +34,24 @@ vi.stubGlobal('useFetch', vi.fn().mockImplementation((url) => {
 }))
 
 vi.mock('~/composables/useUI', () => ({ useUI: () => ({ sidebarWidth: ref(200), activeTab: ref('dashboard') }) }))
-vi.mock('~/composables/useSettings', () => ({ useSettings: () => ({ settings: ref({ panels: [] }), loading: ref(false), fetchSettings: vi.fn() }) }))
-vi.stubGlobal('useState', vi.fn((key, init) => ({ value: init ? init() : null })))
+vi.mock('~/composables/useJournalConfiguration', () => ({
+  useJournalConfiguration: () => ({
+    categories: ref([]),
+    panels: ref([]),
+    visibleTradeFormChips: ref([]),
+    strategyChecklists: ref({}),
+    isLoading: ref(false),
+    loadConfiguration: vi.fn(),
+    resetConfiguration: vi.fn(),
+  })
+}))
+const stateStore = new Map<string, ReturnType<typeof ref>>()
+vi.stubGlobal('useState', vi.fn((key: string, init?: () => unknown) => {
+  if (!stateStore.has(key)) {
+    stateStore.set(key, ref(init ? init() : null))
+  }
+  return stateStore.get(key)
+}))
 vi.stubGlobal('useUserSession', vi.fn().mockReturnValue({ user: ref({ email: 'test@example.com' }), clear: vi.fn() }))
 vi.stubGlobal('$fetch', vi.fn())
 
@@ -47,26 +63,6 @@ vi.mock('~/composables/useAnalytics', async (importOriginal) => {
   }
 })
 
-// Mock Trades Logic to return data
-vi.mock('~/composables/useTrades', () => ({
-  useTrades: (trades: any) => ({
-    filterPeriod: ref('week'),
-    sortBy: ref('Date'),
-    sortDir: ref('desc'),
-    filteredTrades: computed(() => trades.value)
-  })
-}))
-
-vi.mock('~/composables/useAutoSave', () => ({ 
-  useAutoSave: () => ({ 
-    saveMode: ref('auto'), 
-    isDirty: ref(false), 
-    dirtyTradeIds: ref(new Set()), 
-    trackChange: vi.fn(),
-    onNavigate: vi.fn() // Added missing mock
-  }) 
-}))
-vi.mock('~/composables/useToast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
 vi.mock('~/composables/useDuration', () => ({ useDuration: () => ({ getDuration: () => '1d', formatDuration: (v:any) => v }) }))
 
 const mountSuspense = () => {
@@ -87,10 +83,11 @@ const mountSuspense = () => {
 
 describe('Dashboard Contextual Analytics', () => {
   beforeEach(() => {
+    stateStore.clear()
     mockTradesData.value = [
-      { id: '1', Pair: 'BTC/USD', Status: 'Closed', pnl: 100 }, // Win
-      { id: '2', Pair: 'ETH/USD', Status: 'Closed', pnl: -100 }, // Loss
-      { id: '3', Pair: 'BTC/USD', Status: 'Closed', pnl: 100 }  // Win
+      { id: '1', pair: 'BTC/USD', status: 'Closed', pnl: 100 }, // Win
+      { id: '2', pair: 'ETH/USD', status: 'Closed', pnl: -100 }, // Loss
+      { id: '3', pair: 'BTC/USD', status: 'Closed', pnl: 100 }  // Win
     ]
   })
 

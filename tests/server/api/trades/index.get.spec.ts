@@ -1,92 +1,55 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import handler from '../../../../server/api/trades/index.get'
-import * as googleSheets from '../../../../server/utils/googleSheets'
+import { createTradeRepository } from '../../../../server/repositories/tradeRepository'
+import { InMemoryTradeAdapter } from '../../../../server/repositories/inMemoryTradeAdapter'
+import * as repoContext from '../../../../server/repositories/tradeRepositoryContext'
 
-// Mock useRuntimeConfig
-vi.stubGlobal('useRuntimeConfig', vi.fn(() => ({
-  googleSpreadsheetId: 'sheet-id-123'
-})))
+vi.mock('h3', async (importOriginal) => {
+  const actual = await importOriginal<any>()
+  return {
+    ...actual,
+    defineEventHandler: (fn: any) => fn,
+  }
+})
 
-vi.mock('../../../../server/utils/googleSheets', () => ({
-  getSheetsClient: vi.fn()
-}))
+vi.mock('../../../../server/repositories/tradeRepositoryContext', async (importOriginal) => {
+  const actual = await importOriginal<any>()
+  return {
+    ...actual,
+    resolveTradeRepository: vi.fn(),
+  }
+})
 
 describe('GET /api/trades', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    // Reset useRuntimeConfig mock return value
-    vi.mocked(useRuntimeConfig).mockReturnValue({
-      googleSpreadsheetId: 'test-sheet-id'
-    })
   })
 
-  it('fetches and parses trades using headers as keys', async () => {
-    const mockValues = [
-      ['Date', 'Pair', 'Entry Price', 'Tags'], // Header
-      ['2023-01-01', 'BTC/USD', '50000', 'Trend']
-    ]
-
-    const mockGet = vi.fn().mockResolvedValue({
-      data: { values: mockValues }
+  it('returns canonical Trade records from the TradeRepository', async () => {
+    const adapter = new InMemoryTradeAdapter()
+    const repo = createTradeRepository(adapter)
+    const created = await repo.create({
+      pair: 'BTC/USD',
+      direction: 'Long',
+      status: 'Closed',
+      date: '01/15/2026',
+      pnl: 320,
+      beforePictures: ['https://img1.com/setup.png'],
+      tags: { Strategies: ['Breakout, High Volume'] },
     })
 
-    const mockClient = {
-      spreadsheets: {
-        values: {
-          get: mockGet
-        }
-      }
-    }
-
-    vi.mocked(googleSheets.getSheetsClient).mockResolvedValue(mockClient as any)
+    vi.mocked(repoContext.resolveTradeRepository).mockResolvedValue({
+      repo,
+      isDemoOrGuest: false,
+    })
 
     const response = await handler({} as any)
 
-    expect(googleSheets.getSheetsClient).toHaveBeenCalled()
-    expect(mockGet).toHaveBeenCalledWith({
-      spreadsheetId: 'test-sheet-id',
-      range: 'Master!A:ZZ',
-      valueRenderOption: 'FORMULA' // Ensure we ask for formulas
-    })
-
-    // Verify dynamic key mapping
-    expect(response).toEqual([
-      {
-        'Date': '2023-01-01',
-        'Pair': 'BTC/USD',
-        'Entry Price': '50000',
-        'Tags': 'Trend',
-        'ID': 'row-0'
-      }
-    ])
-  })
-
-  it('parses image formulas and comma-separated links correctly', async () => {
-    const mockValues = [
-      ['Date', 'Before Picture', 'After Picture'],
-      ['2023-01-01', '=IMAGE("https://img1.com")', 'https://img2.com, https://img3.com']
-    ]
-
-    const mockGet = vi.fn().mockResolvedValue({
-      data: { values: mockValues }
-    })
-
-    const mockClient = {
-      spreadsheets: {
-        values: { get: mockGet }
-      }
-    }
-    vi.mocked(googleSheets.getSheetsClient).mockResolvedValue(mockClient as any)
-
-    const response = await handler({} as any)
-
-    expect(response).toEqual([
-      {
-        'Date': '2023-01-01',
-        'Before Picture': ['https://img1.com'],
-        'After Picture': ['https://img2.com', 'https://img3.com'],
-        'ID': 'row-0'
-      }
-    ])
+    expect(response).toEqual([created])
+    expect(response[0].pair).toBe('BTC/USD')
+    expect(response[0].direction).toBe('Long')
+    expect(response[0].date).toBe('2026-01-15')
+    expect(response[0].beforePictures).toEqual(['https://img1.com/setup.png'])
+    expect(response[0].tags).toEqual({ Strategies: ['Breakout, High Volume'] })
   })
 })

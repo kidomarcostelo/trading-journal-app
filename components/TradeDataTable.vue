@@ -1,81 +1,59 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
-import type { ChipCategory } from '~/types'
+import type { ChipCategory, Trade, TradePatch } from '~/types'
 
 const props = defineProps<{
-  trade: any
+  trade: Partial<Trade>
   config?: ChipCategory[]
 }>()
 
 const emit = defineEmits<{
-  (e: 'update', data: any): void
+  (e: 'update', data: TradePatch): void
 }>()
 
+const form = ref<Partial<Trade>>({ ...props.trade })
+
+watch(() => props.trade, (newTrade) => {
+  form.value = { ...newTrade }
+}, { deep: true })
+
 const statusOptions = computed(() => {
-  const cat = props.config?.find(c => ['status', 'Status'].includes(c.id))
-  let options = cat ? [...cat.values] : ['Open', 'Closed', 'Cancelled', 'Missed']
-  
-  // Ensure the current value is always in the options so the dropdown doesn't blank it out
-  const currentVal = form.value[statusKey.value]
-  if (currentVal && !options.includes(currentVal)) {
-    options.push(currentVal)
+  const cat = props.config?.find(c => c.id.toLowerCase() === 'status')
+  const options = cat ? [...cat.values] : ['Open', 'Closed', 'Cancelled', 'Missed']
+  if (form.value.status && !options.includes(form.value.status)) {
+    options.push(form.value.status)
   }
   return options
 })
 
-const actionOptions = computed(() => {
-  const actionCat = props.config?.find(c => ['action', 'Action'].includes(c.id))
-  return actionCat ? actionCat.values : ['Long', 'Short']
-})
-
 const marketOptions = computed(() => {
-  const marketCat = props.config?.find(c => ['market', 'Market'].includes(c.id))
-  return marketCat ? marketCat.values : ['Crypto', 'Forex', 'Indices', 'Stocks', 'Commodities']
+  const cat = props.config?.find(c => c.id.toLowerCase() === 'market')
+  return cat ? cat.values : ['Crypto', 'Forex', 'Indices', 'Stocks', 'Commodities']
 })
 
-// Local state for editing
-const form = ref({ ...props.trade })
-
-// Helpers to detect key names in the incoming data
-const findKey = (obj: any, candidates: string[]) => {
-  return candidates.find(k => Object.prototype.hasOwnProperty.call(obj, k)) || candidates[0]
+const updateField = <K extends keyof TradePatch>(fieldKey: K, value: TradePatch[K]) => {
+  Object.assign(form.value, { [fieldKey]: value })
+  emit('update', { [fieldKey]: value } as TradePatch)
 }
-
-const actionKey = computed(() => findKey(form.value, ['Action', 'Direction', 'Type']));
-const marketKey = computed(() => findKey(form.value, ['Market', 'market']));
-const statusKey = computed(() => findKey(form.value, ['Status', 'status']));
-const riskKey = computed(() => findKey(form.value, ['Risk', 'risk']));
-const pnlKey = computed(() => findKey(form.value, ['PNL', 'PnL', 'Net PnL', 'pnl']));
-const rrKey = computed(() => findKey(form.value, ['RR', 'rr', 'R/R', 'Risk Reward']));
-
-// Watch for prop changes to reset form (e.g. switching trades)
-watch(() => props.trade, (newTrade) => {
-  form.value = { ...newTrade };
-}, { deep: true });
-
-const updateField = (fieldKey: string, value: any) => {
-  form.value[fieldKey] = value;
-  emit('update', { ...form.value });
-};
 </script>
 
 <template>
   <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
-    <!-- Action (Direction) -->
+    <!-- Direction -->
     <div class="flex flex-col gap-1">
-      <label class="text-[10px] uppercase font-bold text-terminal-text/90 tracking-wider">Action</label>
+      <label class="text-[10px] uppercase font-bold text-terminal-text/90 tracking-wider">Direction</label>
       <div class="flex bg-terminal-black border border-terminal-gray/30 rounded p-0.5 h-[34px]">
-        <button 
-          @click="updateField(actionKey, 'Long')"
+        <button
+          @click="updateField('direction', 'Long')"
           class="flex-1 px-2 py-1 text-[10px] font-bold uppercase rounded transition-colors"
-          :class="['long', 'buy'].includes(String(form[actionKey]).toLowerCase()) ? 'bg-emerald-500/20 text-emerald-400' : 'text-terminal-text/40 hover:text-terminal-text'"
+          :class="['long', 'buy'].includes(String(form.direction || '').toLowerCase()) ? 'bg-emerald-500/20 text-emerald-400' : 'text-terminal-text/40 hover:text-terminal-text'"
         >
           Long
         </button>
-        <button 
-          @click="updateField(actionKey, 'Short')"
+        <button
+          @click="updateField('direction', 'Short')"
           class="flex-1 px-2 py-1 text-[10px] font-bold uppercase rounded transition-colors"
-          :class="['short', 'sell'].includes(String(form[actionKey]).toLowerCase()) ? 'bg-rose-500/20 text-rose-400' : 'text-terminal-text/40 hover:text-terminal-text'"
+          :class="['short', 'sell'].includes(String(form.direction || '').toLowerCase()) ? 'bg-rose-500/20 text-rose-400' : 'text-terminal-text/40 hover:text-terminal-text'"
         >
           Short
         </button>
@@ -85,9 +63,9 @@ const updateField = (fieldKey: string, value: any) => {
     <!-- Market -->
     <div class="flex flex-col gap-1">
       <label class="text-[10px] uppercase font-bold text-terminal-text/90 tracking-wider">Market</label>
-      <select 
-        :value="form[marketKey]"
-        @change="updateField(marketKey, ($event.target as HTMLSelectElement).value)"
+      <select
+        :value="form.market || ''"
+        @change="updateField('market', ($event.target as HTMLSelectElement).value)"
         class="w-full appearance-none bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-xs text-terminal-text hover:border-terminal-gray/50 focus:border-terminal-accent focus:outline-none transition-colors cursor-pointer"
       >
         <option value="" disabled>Select Market</option>
@@ -98,9 +76,9 @@ const updateField = (fieldKey: string, value: any) => {
     <!-- Status -->
     <div class="flex flex-col gap-1">
       <label class="text-[10px] uppercase font-bold text-terminal-text/90 tracking-wider">Status</label>
-      <select 
-        :value="form[statusKey]"
-        @change="updateField(statusKey, ($event.target as HTMLSelectElement).value)"
+      <select
+        :value="form.status || ''"
+        @change="updateField('status', ($event.target as HTMLSelectElement).value)"
         class="w-full appearance-none bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-xs text-terminal-text hover:border-terminal-gray/50 focus:border-terminal-accent focus:outline-none transition-colors cursor-pointer"
       >
         <option value="" disabled>Select Status</option>
@@ -113,11 +91,11 @@ const updateField = (fieldKey: string, value: any) => {
     <!-- Risk -->
     <div class="flex flex-col gap-1">
       <label class="text-[10px] uppercase font-bold text-terminal-text/90 tracking-wider">Risk</label>
-      <input 
-        type="number" 
+      <input
+        type="number"
         step="any"
-        v-model.number="form[riskKey]"
-        @input="emit('update', { ...form })"
+        :value="form.risk ?? ''"
+        @input="updateField('risk', ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value))"
         class="bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-sm text-terminal-highlight focus:border-terminal-accent focus:outline-none transition-colors"
         placeholder="0.00"
       />
@@ -126,13 +104,13 @@ const updateField = (fieldKey: string, value: any) => {
     <!-- PNL -->
     <div class="flex flex-col gap-1">
       <label class="text-[10px] uppercase font-bold text-terminal-text/90 tracking-wider">PNL</label>
-      <input 
-        type="number" 
+      <input
+        type="number"
         step="any"
-        v-model.number="form[pnlKey]"
-        @input="emit('update', { ...form })"
+        :value="form.pnl ?? ''"
+        @input="updateField('pnl', ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value))"
         class="bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-sm font-mono focus:border-terminal-accent focus:outline-none transition-colors"
-        :class="Number(form[pnlKey]) > 0 ? 'text-emerald-400' : Number(form[pnlKey]) < 0 ? 'text-rose-400' : 'text-terminal-text'"
+        :class="Number(form.pnl ?? 0) > 0 ? 'text-emerald-400' : Number(form.pnl ?? 0) < 0 ? 'text-rose-400' : 'text-terminal-text'"
         placeholder="0.00"
       />
     </div>
@@ -140,11 +118,11 @@ const updateField = (fieldKey: string, value: any) => {
     <!-- RR -->
     <div class="flex flex-col gap-1">
       <label class="text-[10px] uppercase font-bold text-terminal-text/90 tracking-wider">RR</label>
-      <input 
-        type="number" 
+      <input
+        type="number"
         step="any"
-        v-model.number="form[rrKey]"
-        @input="emit('update', { ...form })"
+        :value="form.rr ?? ''"
+        @input="updateField('rr', ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value))"
         class="bg-terminal-black border border-terminal-gray/30 rounded px-2 py-1.5 text-sm text-terminal-highlight focus:border-terminal-accent focus:outline-none transition-colors font-mono"
         placeholder="0.00"
       />

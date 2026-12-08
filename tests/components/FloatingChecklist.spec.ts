@@ -2,17 +2,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import FloatingChecklist from '../../components/FloatingChecklist.vue'
-import { useSettings } from '../../composables/useSettings'
+import { useJournalConfiguration } from '../../composables/useJournalConfiguration'
 
-vi.mock('../../composables/useSettings', () => ({
-  useSettings: vi.fn()
+vi.mock('../../composables/useJournalConfiguration', () => ({
+  useJournalConfiguration: vi.fn()
 }))
 
 describe('FloatingChecklist', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     // @ts-ignore
-    useSettings.mockReturnValue({
+    useJournalConfiguration.mockReturnValue({
       strategyChecklists: ref({
         'Default': {
           rules: [
@@ -48,6 +48,20 @@ describe('FloatingChecklist', () => {
     expect(wrapper.text()).toContain('Breakout')
   })
 
+  it('does not emit update:score or update:tier on mount or prop change (no phantom dirty marking)', async () => {
+    const wrapper = mount(FloatingChecklist, {
+      props: { modelValue: ['Rule 1'], strategy: 'Default' },
+    })
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(wrapper.emitted('update:score')).toBeUndefined()
+    expect(wrapper.emitted('update:tier')).toBeUndefined()
+    expect(wrapper.emitted('update:isValid')).toEqual([[false]])
+
+    await wrapper.setProps({ strategy: 'Breakout' })
+    expect(wrapper.emitted('update:score')).toBeUndefined()
+    expect(wrapper.emitted('update:tier')).toBeUndefined()
+  })
+
   it('calculates score and tier correctly', async () => {
     const wrapper = mount(FloatingChecklist, { props: { modelValue: [] } })
     
@@ -77,7 +91,7 @@ describe('FloatingChecklist', () => {
 
   it('handles empty settings gracefully', () => {
     // @ts-ignore
-    useSettings.mockReturnValue({
+    useJournalConfiguration.mockReturnValue({
         strategyChecklists: ref({})
     })
     const wrapper = mount(FloatingChecklist, { props: { modelValue: [] } })

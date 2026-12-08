@@ -1,47 +1,29 @@
 <script setup lang="ts">
 import { Image as ImageIcon, ArrowRight } from 'lucide-vue-next'
+import type { Trade } from '~/types'
+import { getPnLClass } from '~/utils/tradeUpdates'
+import { resolveMediaPreviewUrl } from '~/utils/mediaUrls'
 
-const props = defineProps<{
-  trades: any[]
+defineProps<{
+  trades: Partial<Trade>[]
 }>()
-
-const getPnLClass = (trade: any) => {
-  const pnlKey = Object.keys(trade).find(k => k.toLowerCase().includes('pnl') || k.includes('%'))
-  if (!pnlKey) return 'text-terminal-text bg-terminal-gray/20 border-terminal-gray/50'
-  const val = parseFloat(trade[pnlKey])
-  if (val > 0) return 'text-emerald-500 bg-emerald-500/10 border-emerald-500/20'
-  if (val < 0) return 'text-rose-500 bg-rose-500/10 border-rose-500/20'
-  return 'text-terminal-text bg-terminal-gray/20 border-terminal-gray/50'
-}
-
-const getBeforeImages = (trade: any) => {
-  const key = Object.keys(trade).find(k => k.toLowerCase().includes('before') && /picture|image|img/i.test(k))
-  const val = key ? trade[key] : []
-  return Array.isArray(val) ? val : (val ? [val] : [])
-}
-
-const getAfterImages = (trade: any) => {
-  const key = Object.keys(trade).find(k => k.toLowerCase().includes('after') && /picture|image|img/i.test(k))
-  const val = key ? trade[key] : []
-  return Array.isArray(val) ? val : (val ? [val] : [])
-}
 </script>
 
 <template>
   <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-    <div 
-      v-for="trade in trades" 
-      :key="trade.ID" 
+    <div
+      v-for="trade in trades"
+      :key="trade.id"
       class="bg-terminal-dark border border-terminal-gray rounded-xl overflow-hidden flex flex-col group hover:shadow-md transition-all shadow-sm"
     >
       <!-- Header Info -->
       <div class="p-4 flex items-center justify-between border-b border-terminal-gray/50 bg-terminal-black/20">
         <div>
-          <h3 class="font-semibold text-terminal-highlight text-base">{{ trade.Pair || 'Unknown' }}</h3>
-          <p class="text-xs text-terminal-text/50 font-mono mt-0.5">{{ trade.Date || trade['Created At'] || 'No Date' }}</p>
+          <h3 class="font-semibold text-terminal-highlight text-base">{{ trade.pair || 'Unknown' }}</h3>
+          <p class="text-xs text-terminal-text/50 font-mono mt-0.5">{{ trade.date || trade.createdAt || 'No Date' }}</p>
         </div>
         <div :class="['px-2.5 py-1 rounded-md border text-xs font-medium font-mono', getPnLClass(trade)]">
-          {{ trade.PnL || trade['PnL %'] || '0' }}
+          {{ trade.pnl ?? '0' }}
         </div>
       </div>
 
@@ -49,9 +31,9 @@ const getAfterImages = (trade: any) => {
       <div class="flex-1 flex bg-terminal-black/50 relative aspect-video">
         <!-- Before -->
         <div class="flex-1 relative border-r border-terminal-gray/50 group/before">
-          <img 
-            v-if="getBeforeImages(trade).length > 0"
-            :src="getBeforeImages(trade)[0]" 
+          <img
+            v-if="trade.beforePictures?.length"
+            :src="resolveMediaPreviewUrl(trade.beforePictures[0])"
             class="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
             alt="Before"
           />
@@ -66,9 +48,9 @@ const getAfterImages = (trade: any) => {
 
         <!-- After -->
         <div class="flex-1 relative group/after">
-          <img 
-            v-if="getAfterImages(trade).length > 0"
-            :src="getAfterImages(trade)[0]" 
+          <img
+            v-if="trade.afterPictures?.length"
+            :src="resolveMediaPreviewUrl(trade.afterPictures[0])"
             class="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
             alt="After"
           />
@@ -92,16 +74,18 @@ const getAfterImages = (trade: any) => {
       <!-- Footer / Tags -->
       <div class="p-4 bg-terminal-dark flex flex-col gap-3">
         <div class="flex flex-wrap gap-1.5">
-          <template v-for="(val, key) in trade">
-            <template v-if="Array.isArray(val) && !isImageColumn(String(key))">
-               <span v-for="tag in val" :key="tag" class="px-2 py-0.5 bg-terminal-accent/10 text-terminal-accent text-[10px] rounded-md border border-terminal-accent/20 font-medium">
-                 {{ tag }}
-               </span>
-            </template>
+          <template v-for="(values, category) in trade.tags || {}" :key="category">
+            <span
+              v-for="tag in values"
+              :key="`${category}-${tag}`"
+              class="px-2 py-0.5 bg-terminal-accent/10 text-terminal-accent text-[10px] rounded-md border border-terminal-accent/20 font-medium"
+            >
+              {{ tag }}
+            </span>
           </template>
         </div>
-        <div v-if="trade.Notes" class="text-xs text-terminal-text/60 italic line-clamp-2 leading-relaxed">
-           {{ trade.Notes }}
+        <div v-if="trade.duringJournal" class="text-xs text-terminal-text/60 italic line-clamp-2 leading-relaxed">
+          {{ trade.duringJournal }}
         </div>
       </div>
     </div>
@@ -111,7 +95,3 @@ const getAfterImages = (trade: any) => {
     </div>
   </div>
 </template>
-
-<script lang="ts">
-const isImageColumn = (header: string) => /picture|image|img/i.test(header)
-</script>

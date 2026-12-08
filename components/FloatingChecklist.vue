@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { CheckCircle2, ShieldAlert, ClipboardCheck } from 'lucide-vue-next'
-import { useSettings } from '~/composables/useSettings'
+import { useJournalConfiguration } from '~/composables/useJournalConfiguration'
 
 const props = defineProps<{
   modelValue: string[] // Array of checked rule descriptions
@@ -15,7 +15,7 @@ const emit = defineEmits<{
   (e: 'update:isValid', isValid: boolean): void
 }>()
 
-const { strategyChecklists } = useSettings()
+const { strategyChecklists } = useJournalConfiguration()
 
 const currentStrategy = computed(() => {
   if (!props.strategy) return 'Default'
@@ -36,17 +36,6 @@ const checkedRules = ref<Set<string>>(new Set(props.modelValue))
 watch(() => props.modelValue, (newVal) => {
   checkedRules.value = new Set(newVal)
 }, { deep: true })
-
-const toggleRule = (description: string) => {
-  const newSet = new Set(checkedRules.value)
-  if (newSet.has(description)) {
-    newSet.delete(description)
-  } else {
-    newSet.add(description)
-  }
-  checkedRules.value = newSet
-  emit('update:modelValue', Array.from(newSet))
-}
 
 const currentScore = computed(() => {
   return checklistRules.value.reduce((score, rule) => {
@@ -81,12 +70,23 @@ const currentTier = computed(() => {
   return null // Did not meet any tier
 })
 
-// Emit updates whenever calculations change
-watch([currentScore, currentTier, isValid], () => {
+const toggleRule = (description: string) => {
+  const newSet = new Set(checkedRules.value)
+  if (newSet.has(description)) {
+    newSet.delete(description)
+  } else {
+    newSet.add(description)
+  }
+  checkedRules.value = newSet
+  emit('update:modelValue', Array.from(newSet))
   emit('update:score', currentScore.value)
   emit('update:tier', currentTier.value)
-  emit('update:isValid', isValid.value)
-}, { immediate: true })
+}
+
+// Report validation state synchronously on mount/prop/rule changes without mutating trade score/tier
+watch(isValid, (valid) => {
+  emit('update:isValid', valid)
+}, { immediate: true, flush: 'sync' })
 
 </script>
 

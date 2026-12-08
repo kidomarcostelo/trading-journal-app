@@ -5,67 +5,93 @@ import TradeSummaryCard from '../../components/TradeSummaryCard.vue'
 
 describe('TradeList Filtering and Sorting', () => {
   const mockTrades = [
-    { ID: '1', Pair: 'BTC/USD', Action: 'Long', Market: 'Crypto', Status: 'Open', Date: '01/20/2026' },
-    { ID: '2', Pair: 'ETH/USD', Action: 'Short', Market: 'Crypto', Status: 'Closed', Date: '01/05/2026' },
-    { ID: '3', Pair: 'AAPL', Action: 'Long', Market: 'Stocks', Status: 'Cancelled', Date: '12/25/2025' }
+    { id: '1', pair: 'BTC/USD', direction: 'Long', market: 'Crypto', status: 'Open', date: '2026-01-20' },
+    { id: '2', pair: 'ETH/USD', direction: 'Short', market: 'Crypto', status: 'Closed', date: '2026-01-05' },
+    { id: '3', pair: 'AAPL', direction: 'Long', market: 'Stocks', status: 'Cancelled', date: '2025-12-25' },
   ]
 
   beforeEach(() => {
-    // Set system time to Jan 20, 2026 (Tuesday)
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-01-20'))
+    vi.setSystemTime(new Date('2026-01-20T12:00:00Z'))
   })
 
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('filters trades by time period (Week)', async () => {
-    // Note: Assuming we will add props or internal state for filtering
+  it('filters trades by time period (Week)', () => {
     const wrapper = mount(TradeList, {
-      props: { 
+      props: {
         trades: mockTrades,
-        filterPeriod: 'week' // Proposed prop
-      }
+        filterPeriod: 'week',
+      },
     })
-    
-    // Today is Jan 20, 2026 (Tuesday)
-    // Jan 20 should be in 'week'
+
     expect(wrapper.text()).toContain('BTC/USD')
     expect(wrapper.text()).not.toContain('ETH/USD')
     expect(wrapper.text()).not.toContain('AAPL')
   })
 
-  it('filters trades by time period (Month)', async () => {
+  it('filters trades by time period (Month)', () => {
     const wrapper = mount(TradeList, {
-      props: { 
+      props: {
         trades: mockTrades,
-        filterPeriod: 'month' // Proposed prop
-      }
+        filterPeriod: 'month',
+      },
     })
-    
-    // Jan 2026 should include Jan 10 and Jan 5
+
     expect(wrapper.text()).toContain('BTC/USD')
     expect(wrapper.text()).toContain('ETH/USD')
     expect(wrapper.text()).not.toContain('AAPL')
   })
 
-  it('sorts trades by Status', async () => {
+  it('sorts trades by Status', () => {
     const wrapper = mount(TradeList, {
-      props: { 
+      props: {
         trades: mockTrades,
         filterPeriod: 'all',
         sortBy: 'Status',
-        sortDir: 'asc'
-      }
+        sortDir: 'asc',
+      },
     })
-    
+
     const cards = wrapper.findAllComponents(TradeSummaryCard)
     expect(cards.length).toBe(3)
-    
-    // Check order: Open (ID 1), Closed (ID 2), Cancelled (ID 3)
-    expect(cards[0].props('trade').ID).toBe('1')
-    expect(cards[1].props('trade').ID).toBe('2')
-    expect(cards[2].props('trade').ID).toBe('3')
+
+    expect(cards[0].props('trade').id).toBe('1')
+    expect(cards[1].props('trade').id).toBe('2')
+    expect(cards[2].props('trade').id).toBe('3')
+  })
+
+  it('filters trades by selectedChips in AND and OR modes', () => {
+    const taggedTrades = [
+      { ...mockTrades[0], tags: { Strategies: ['Breakout'], Timeframe: ['1h'] } },
+      { ...mockTrades[1], tags: { Strategies: ['Pullback'], Timeframe: ['1h'] } },
+      { ...mockTrades[2], tags: { Strategies: ['Breakout'], Timeframe: ['4h'] } },
+    ]
+
+    const andWrapper = mount(TradeList, {
+      props: {
+        trades: taggedTrades,
+        filterPeriod: 'all',
+        selectedChips: { Strategies: ['Breakout'], Timeframe: ['1h'] },
+        chipMatchMode: 'AND',
+      },
+    })
+    expect(andWrapper.text()).toContain('BTC/USD')
+    expect(andWrapper.text()).not.toContain('ETH/USD')
+    expect(andWrapper.text()).not.toContain('AAPL')
+
+    const orWrapper = mount(TradeList, {
+      props: {
+        trades: taggedTrades,
+        filterPeriod: 'all',
+        selectedChips: { Strategies: ['Breakout'], Timeframe: ['1h'] },
+        chipMatchMode: 'OR',
+      },
+    })
+    expect(orWrapper.text()).toContain('BTC/USD')
+    expect(orWrapper.text()).toContain('ETH/USD')
+    expect(orWrapper.text()).toContain('AAPL')
   })
 })

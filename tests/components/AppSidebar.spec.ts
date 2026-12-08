@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import AppSidebar from '../../components/AppSidebar.vue'
+import { useSessionContext } from '../../composables/useSessionContext'
 
 // Mock dependencies
 import { h, ref } from 'vue'
@@ -115,5 +116,92 @@ describe('AppSidebar', () => {
     } else {
         throw new Error('Logout button not found')
     }
+  })
+
+  it('renders Journal Switcher for user sessions and triggers switchJournal on selection', async () => {
+    const { sessionContext, journals, activeJournalId, mode, loadSessionContext } = useSessionContext()
+    const fetchSpy = vi.fn().mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return {
+          mode: 'user',
+          user: { email: 'trader@gmail.com', isGuest: false },
+          activeSpreadsheetId: 'sheet-1',
+          canPersist: true,
+          canUploadMedia: true,
+          needsReauth: false,
+          needsJournalSetup: false,
+        }
+      }
+      if (url === '/api/journals') {
+        return {
+          mode: 'user',
+          activeJournalId: 'sheet-1',
+          journals: [
+            { id: 'sheet-1', title: 'Main Journal', lastOpenedAt: '2026-12-03T10:00:00.000Z' },
+            { id: 'sheet-2', title: 'Swing Challenge', lastOpenedAt: '2026-12-02T10:00:00.000Z' },
+          ],
+        }
+      }
+      if (url === '/api/journals/switch') {
+        return {
+          mode: 'user',
+          activeJournalId: 'sheet-2',
+          journals: [
+            { id: 'sheet-2', title: 'Swing Challenge', lastOpenedAt: '2026-12-03T11:00:00.000Z' },
+            { id: 'sheet-1', title: 'Main Journal', lastOpenedAt: '2026-12-03T10:00:00.000Z' },
+          ],
+        }
+      }
+      return {}
+    })
+    vi.stubGlobal('$fetch', fetchSpy)
+
+    const wrapper = mount(AppSidebar, {
+      global: { stubs: { PaneNav: true, NuxtLink: true } },
+    })
+    await loadSessionContext(true)
+    await flushPromises()
+
+    expect(mode.value).toBe('user')
+    expect(sessionContext.value?.activeSpreadsheetId).toBe('sheet-1')
+    expect(journals.value).toHaveLength(2)
+
+    const switcher = wrapper.find('[data-testid="journal-switcher"]')
+    expect(switcher.exists()).toBe(true)
+    await switcher.setValue('sheet-2')
+    await flushPromises()
+
+    expect(fetchSpy).toHaveBeenCalledWith('/api/journals/switch', {
+      method: 'POST',
+      body: { journalId: 'sheet-2' },
+    })
+    expect(activeJournalId.value).toBe('sheet-2')
+
+    // Reset select value if before-switch guard aborts switching
+    const abortUnreg = useSessionContext().registerBeforeJournalSwitch(() => false)
+    await switcher.setValue('sheet-1')
+    await flushPromises()
+    expect((switcher.element as HTMLSelectElement).value).toBe('sheet-2')
+    abortUnreg()
+
+    // + Connect opens Connect/Create modal
+    await wrapper.find('[data-testid="sidebar-connect-journal"]').trigger('click')
+    expect(useSessionContext().isConnectModalOpen.value).toBe(true)
+    useSessionContext().closeConnectModal()
+
+    // When needsJournalSetup is true, sidebar shows setup trigger button
+    sessionContext.value = {
+      ...sessionContext.value!,
+      activeSpreadsheetId: null,
+      needsJournalSetup: true,
+    }
+    journals.value = []
+    activeJournalId.value = null
+    await flushPromises()
+
+    const setupBtn = wrapper.find('[data-testid="sidebar-setup-journal"]')
+    expect(setupBtn.exists()).toBe(true)
+    await setupBtn.trigger('click')
+    expect(useSessionContext().isConnectModalOpen.value).toBe(true)
   })
 })

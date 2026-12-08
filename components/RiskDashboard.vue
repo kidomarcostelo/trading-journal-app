@@ -1,54 +1,27 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { computed } from 'vue'
 import { useAnalytics } from '~/composables/useAnalytics'
 import type { Trade } from '~/types'
-import { AlertCircle, TrendingDown, RefreshCcw, ShieldCheck } from 'lucide-vue-next'
+import { TrendingDown, RefreshCcw, ShieldCheck } from 'lucide-vue-next'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   trades: Trade[]
   initialBalance?: number
   riskPerTrade?: number
-}>()
+}>(), {
+  initialBalance: 10000,
+  riskPerTrade: 0.02,
+})
 
-const { fetchRiskData, calculateMaxDrawdown, calculateMaxConsecutiveLosses } = useAnalytics()
+const { calculateRiskOverview } = useAnalytics()
 
-const riskOfRuin = ref<number | null>(null)
-const mdd = ref<number | null>(null)
-const consecutiveLosses = ref<number>(0)
-const isLoading = ref(false)
-const error = ref<string | null>(null)
+const overview = computed(() =>
+  calculateRiskOverview(props.trades || [], props.initialBalance, props.riskPerTrade)
+)
 
-const loadData = async () => {
-  if (!props.trades || props.trades.length === 0) return
-  
-  isLoading.value = true
-  error.value = null
-  
-  try {
-    const data = await fetchRiskData(props.initialBalance || 0, props.riskPerTrade || 0.02)
-    riskOfRuin.value = data.riskOfRuin
-    
-    // MDD is calculated from equity curve
-    if (data.equityCurve) {
-      mdd.value = calculateMaxDrawdown(data.equityCurve)
-    }
-    
-    consecutiveLosses.value = calculateMaxConsecutiveLosses(props.trades)
-  } catch (err: any) {
-    console.error('[RiskDashboard] Error loading data:', err)
-    error.value = 'Failed to load risk data.'
-  } finally {
-    isLoading.value = false
-  }
-}
-
-onMounted(loadData)
-watch(() => props.trades, loadData, { deep: true })
-
-const formatPercent = (val: number | null) => {
-  if (val === null) return '--'
-  return (val * 100).toFixed(1) + '%'
-}
+const riskOfRuin = computed(() => overview.value.riskOfRuin)
+const mdd = computed(() => overview.value.maxDrawdown)
+const consecutiveLosses = computed(() => overview.value.maxConsecutiveLosses)
 </script>
 
 <template>
@@ -59,13 +32,8 @@ const formatPercent = (val: number | null) => {
         <ShieldCheck class="w-4 h-4" />
         <span class="text-xs uppercase font-bold tracking-wider">Risk of Ruin</span>
       </div>
-      <div v-if="isLoading" class="animate-pulse h-8 w-24 bg-terminal-gray/20 rounded"></div>
-      <div v-else-if="error" class="text-rose-400 text-xs flex items-center gap-1">
-        <AlertCircle class="w-3 h-3" />
-        Error
-      </div>
-      <div v-else class="text-2xl font-bold font-mono" :class="riskOfRuin && riskOfRuin > 0.1 ? 'text-rose-400' : 'text-emerald-400'">
-        {{ riskOfRuin !== null ? (riskOfRuin * 100).toFixed(1) : '0.0' }}%
+      <div class="text-2xl font-bold font-mono" :class="riskOfRuin > 0.1 ? 'text-rose-400' : 'text-emerald-400'">
+        {{ (riskOfRuin * 100).toFixed(2) }}%
       </div>
       <p class="text-[10px] text-terminal-text/40 leading-tight">
         Probability of losing your entire account based on current edge.
@@ -78,9 +46,8 @@ const formatPercent = (val: number | null) => {
         <TrendingDown class="w-4 h-4" />
         <span class="text-xs uppercase font-bold tracking-wider">Max Drawdown</span>
       </div>
-      <div v-if="isLoading" class="animate-pulse h-8 w-24 bg-terminal-gray/20 rounded"></div>
-      <div v-else class="text-2xl font-bold font-mono text-rose-400">
-        {{ mdd !== null ? mdd.toFixed(1) : '0.0' }}%
+      <div class="text-2xl font-bold font-mono text-rose-400">
+        {{ mdd.toFixed(2) }}%
       </div>
       <p class="text-[10px] text-terminal-text/40 leading-tight">
         The largest peak-to-trough decline in your equity curve.
@@ -93,8 +60,7 @@ const formatPercent = (val: number | null) => {
         <RefreshCcw class="w-4 h-4" />
         <span class="text-xs uppercase font-bold tracking-wider">Consecutive Losses</span>
       </div>
-      <div v-if="isLoading" class="animate-pulse h-8 w-24 bg-terminal-gray/20 rounded"></div>
-      <div v-else class="text-2xl font-bold font-mono text-terminal-highlight">
+      <div class="text-2xl font-bold font-mono text-terminal-highlight">
         {{ consecutiveLosses }}
       </div>
       <p class="text-[10px] text-terminal-text/40 leading-tight">

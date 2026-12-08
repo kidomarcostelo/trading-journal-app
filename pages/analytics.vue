@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, toRef } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { LayoutDashboard, BarChart3, TrendingUp, RefreshCw, Filter } from 'lucide-vue-next'
 import type { Trade } from '~/types'
 import AnalyticsDashboard from '~/components/AnalyticsDashboard.vue'
@@ -8,11 +8,23 @@ import PairGallery from '~/components/PairGallery.vue'
 import CalendarRange from '~/components/CalendarRange.vue'
 import { useAnalytics } from '~/composables/useAnalytics'
 import { useTrades } from '~/composables/useTrades'
+import { useSessionContext } from '~/composables/useSessionContext'
 
 const { data: trades, refresh, pending } = useFetch<Trade[]>('/api/trades')
+const { journalSwitchEpoch, needsReauth, needsJournalSetup, reauthenticate, openConnectModal, loadSessionContext } = useSessionContext()
 
 const activeTab = ref<'overview' | 'pair'>('overview')
 const selectedPair = ref<string>('')
+
+onMounted(() => {
+  void loadSessionContext()
+})
+
+watch(() => journalSwitchEpoch.value, async () => {
+  selectedPair.value = ''
+  if (trades?.value) trades.value = []
+  await refresh?.()
+})
 
 const { 
   filterPeriod, 
@@ -38,8 +50,7 @@ const { getPairStats, getTopProfitablePairs } = useAnalytics()
 const uniquePairs = computed(() => {
   const pairs = new Set<string>()
   filteredTrades.value.forEach(t => {
-    const pair = t.pair || t.Pair
-    if (pair) pairs.add(String(pair))
+    if (t.pair) pairs.add(t.pair)
   })
   return Array.from(pairs).sort()
 })
@@ -47,7 +58,7 @@ const uniquePairs = computed(() => {
 const pairCounts = computed(() => {
   const counts: Record<string, number> = {}
   filteredTrades.value.forEach(t => {
-    const pair = String(t.pair || t.Pair || 'Unknown')
+    const pair = t.pair || 'Unknown'
     counts[pair] = (counts[pair] || 0) + 1
   })
   return counts
@@ -72,7 +83,7 @@ const pairStats = computed(() => {
 
 const selectedPairTrades = computed(() => {
   if (!selectedPair.value) return []
-  return filteredTrades.value.filter(t => (t.pair === selectedPair.value || t.Pair === selectedPair.value))
+  return filteredTrades.value.filter(t => t.pair === selectedPair.value)
 })
 </script>
 
@@ -133,6 +144,40 @@ const selectedPairTrades = computed(() => {
           >
             <LayoutDashboard class="w-4 h-4" /> Go to Trade Log
           </NuxtLink>
+        </div>
+      </div>
+
+      <!-- Session Prompts -->
+      <div v-if="needsReauth" class="mb-8 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-4">
+        <span class="text-sm text-amber-200">Google session expired or permissions incomplete. Please re-authenticate to load analytics.</span>
+        <button @click="reauthenticate" class="px-4 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 rounded-lg text-xs font-bold text-amber-100">
+          Re-authenticate
+        </button>
+      </div>
+      <div v-else-if="needsJournalSetup" class="mb-8 p-4 rounded-xl bg-terminal-black/40 border border-terminal-gray flex flex-wrap items-center justify-between gap-4">
+        <span class="text-sm text-terminal-text/70">Connect or Create a Journal to load analytics from your Google Sheet.</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            @click="openConnectModal('create')"
+            class="px-4 py-1.5 bg-terminal-accent text-terminal-black rounded-lg text-xs font-bold hover:bg-white transition-colors"
+          >
+            Create New Journal
+          </button>
+          <button
+            type="button"
+            @click="openConnectModal('initialize')"
+            class="px-3 py-1.5 bg-terminal-black border border-terminal-gray text-terminal-highlight rounded-lg text-xs font-semibold hover:border-terminal-accent transition-colors"
+          >
+            Initialize Sheet Link
+          </button>
+          <button
+            type="button"
+            @click="openConnectModal('attach')"
+            class="px-3 py-1.5 bg-terminal-black border border-terminal-gray text-terminal-highlight rounded-lg text-xs font-semibold hover:border-terminal-accent transition-colors"
+          >
+            Attach Existing Link
+          </button>
         </div>
       </div>
 

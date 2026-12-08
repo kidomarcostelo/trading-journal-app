@@ -1,35 +1,16 @@
-export function processTradeUpdate(currentTrade: any, fieldsToUpdate: any): any {
-  const result = { ...fieldsToUpdate }
-  
-  // Helper to find key case-insensitively
-  const findKey = (obj: any, target: string) => 
-    Object.keys(obj).find(k => k.toLowerCase() === target.toLowerCase())
+import type { Trade } from '~/types'
 
-  const statusKey = findKey(result, 'status')
-  
-  if (statusKey) {
-     const newStatus = result[statusKey]
-     const oldStatusKey = findKey(currentTrade, 'status') || 'Status'
-     const oldStatus = currentTrade[oldStatusKey]
-     
-     // Check if status changed from Open to something else (Closed, Cancelled, Missed)
-     if (String(newStatus).toLowerCase() !== String(oldStatus).toLowerCase() && 
-         String(newStatus).toLowerCase() !== 'open') {
-        
-        const exitKey = findKey(currentTrade, 'exit date') || 'Exit Date'
-        
-        // Only set if not already present in the update
-        if (!findKey(result, 'exit date')) {
-            const now = new Date()
-            const mm = String(now.getMonth() + 1).padStart(2, '0')
-            const dd = String(now.getDate()).padStart(2, '0')
-            const yyyy = now.getFullYear()
-            
-            // Use the correct casing from existing trade if possible, else default
-            result[exitKey] = `${mm}/${dd}/${yyyy}`
-        }
-     }
+/**
+ * Shared Tailwind badge color classes for positive, negative, or neutral Trade PnL.
+ */
+export function getPnLClass(trade: Partial<Trade>, variant: 'card' | 'modal' = 'card'): string {
+  const val = Number(trade.pnl ?? 0)
+  if (variant === 'modal') {
+    if (val > 0) return 'text-emerald-400 border-emerald-500/20 bg-emerald-500/10'
+    if (val < 0) return 'text-rose-400 border-rose-500/20 bg-rose-500/10'
+    return 'text-terminal-text border-terminal-gray/50'
   }
-
-  return result
+  if (val > 0) return 'text-emerald-500 bg-emerald-500/10 border-emerald-500/20'
+  if (val < 0) return 'text-rose-500 bg-rose-500/10 border-rose-500/20'
+  return 'text-terminal-text bg-terminal-gray/20 border-terminal-gray/50'
 }

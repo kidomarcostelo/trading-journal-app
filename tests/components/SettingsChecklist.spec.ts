@@ -2,24 +2,25 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import SettingsChecklist from '../../components/SettingsChecklist.vue'
-import { useSettings } from '../../composables/useSettings'
+import { useJournalConfiguration } from '../../composables/useJournalConfiguration'
 
 // Mock dependencies
-vi.mock('../../composables/useSettings', () => ({
-  useSettings: vi.fn()
+vi.mock('../../composables/useJournalConfiguration', () => ({
+  useJournalConfiguration: vi.fn()
 }))
 
 vi.mock('../../composables/useToast', () => ({
   useToast: () => ({ addToast: vi.fn() })
 }))
 
-vi.stubGlobal('useFetch', vi.fn())
-
 describe('SettingsChecklist', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     // @ts-ignore
-    useSettings.mockReturnValue({
+    useJournalConfiguration.mockReturnValue({
+      categories: ref([
+        { id: 'Strategies', values: ['Breakout', 'Mean Reversion'] }
+      ]),
       strategyChecklists: ref({
         'Default': {
           rules: [{ description: 'Rule 1', weight: 1, isMandatory: false }],
@@ -30,16 +31,9 @@ describe('SettingsChecklist', () => {
           tiers: []
         }
       }),
-      saveChecklistConfig: vi.fn().mockResolvedValue(true),
+      saveChecklist: vi.fn().mockResolvedValue({ persisted: true }),
+      isSaving: ref(false),
       isLoading: ref(false)
-    })
-
-    // @ts-ignore
-    useFetch.mockReturnValue({
-      data: ref([
-        { id: 'Strategies', values: ['Breakout', 'Mean Reversion'] }
-      ]),
-      pending: ref(false)
     })
   })
 
@@ -68,11 +62,11 @@ describe('SettingsChecklist', () => {
     expect(values).not.toContain('Rule 1')
   })
 
-  it('calls saveChecklistConfig with the selected strategy', async () => {
+  it('calls saveChecklist with the selected strategy', async () => {
     const wrapper = mount(SettingsChecklist)
     await flushPromises()
     
-    const { saveChecklistConfig } = useSettings()
+    const { saveChecklist } = useJournalConfiguration()
 
     const select = wrapper.find('select')
     await select.setValue('Breakout')
@@ -83,6 +77,6 @@ describe('SettingsChecklist', () => {
     if (!saveBtn) throw new Error('Save button not found')
 
     await saveBtn.trigger('click')
-    expect(saveChecklistConfig).toHaveBeenCalledWith('Breakout', expect.any(Array), expect.any(Array))
+    expect(saveChecklist).toHaveBeenCalledWith('Breakout', expect.any(Array), expect.any(Array))
   })
 })

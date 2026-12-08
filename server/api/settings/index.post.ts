@@ -1,32 +1,40 @@
-import { defineEventHandler, readBody, createError } from 'h3'
-import { saveSettings } from '../../utils/settings'
+import { createError, defineEventHandler, readBody } from 'h3'
+import type { StrategyChecklistConfig } from '../../../types'
+import {
+  resolveJournalConfiguration,
+  rethrowConfigurationRouteError,
+} from '../../configuration/configurationContext'
+import { normalizeJournalConfiguration } from '../../../utils/journalConfiguration'
 
 export default defineEventHandler(async (event) => {
-  const body = await readBody(event)
+  try {
+    const body = await readBody<{ key?: string; value?: unknown } & Record<string, unknown>>(event)
 
-  if (!body || typeof body !== 'object') {
-    throw createError({
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createError({
         statusCode: 400,
-        statusMessage: 'Invalid body'
+        statusMessage: 'Invalid body',
+      })
+    }
+
+    const { store } = await resolveJournalConfiguration(event, {
+      requireWritableSpreadsheet: true,
     })
-  }
 
-  const config = typeof useRuntimeConfig === 'function' ? useRuntimeConfig() : ({} as any)
-  const session = typeof getUserSession === 'function' ? await getUserSession(event) : null
-  const isGuest = session?.user?.isGuest || session?.user?.email === 'guest@portfolio.demo'
+    if (body.key === 'strategyChecklists' && body.value !== undefined) {
+      await store.update({ strategyChecklists: body.value as StrategyChecklistConfig })
+      return { success: true }
+    }
 
-  if (config?.demoMode || isGuest) {
+    const layoutPayload = body.key === 'chip_layout' && body.value !== undefined ? body.value : body
+    const normalized = normalizeJournalConfiguration({ chip_layout: layoutPayload })
+    await store.update({
+      panels: normalized.panels,
+      visibleTradeFormChips: normalized.visibleTradeFormChips,
+    })
+
     return { success: true }
+  } catch (error: unknown) {
+    rethrowConfigurationRouteError(error, 'Failed to save settings')
   }
-
-  // Allow saving an arbitrary key/value pair
-  if (body.key && body.value !== undefined) {
-    await saveSettings(body.key, body.value)
-    return { success: true }
-  }
-
-  // Legacy fallback: Save the full body as chip_layout
-  await saveSettings('chip_layout', body)
-  
-  return { success: true }
 })

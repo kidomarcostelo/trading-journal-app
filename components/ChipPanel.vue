@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import ChipSelect from './ChipSelect.vue'
-import type { ChipCategory, Trade } from '~/types'
+import type { ChipCategory, Trade, TradePatch } from '~/types'
 
 interface Props {
   title: string
@@ -11,50 +11,44 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits<{
+  (e: 'update:modelValue', value: TradePatch): void
+}>()
 
 const orderedSections = computed(() => {
-  return props.categories.map(catId => {
-    const match = props.config.find(c => c.id === catId)
-    if (!match) return null
-    return {
-      id: catId,
-      label: catId,
-      values: match.values
-    }
-  }).filter(Boolean) as any[]
+  return props.categories
+    .map(catId => {
+      const match = props.config.find(c => c.id === catId)
+      if (!match) return null
+      return {
+        id: catId,
+        label: catId,
+        values: match.values,
+      }
+    })
+    .filter((section): section is { id: string; label: string; values: string[] } => section !== null)
 })
 
-const findKey = (obj: any, targetKey: string) => {
-  return Object.keys(obj).find(k => k.toLowerCase() === targetKey.toLowerCase())
+const getModelValueForCategory = (catId: string): string[] => {
+  return props.modelValue.tags?.[catId] || []
 }
 
-const updateCategory = (actualId: string, newValue: string[]) => {
-  const existingKey = findKey(props.modelValue, actualId) || actualId
-  const newTrade = { ...props.modelValue, [existingKey]: newValue }
-  emit('update:modelValue', newTrade)
-}
-
-const getModelValueForCategory = (actualId: string): string[] => {
-  const existingKey = findKey(props.modelValue, actualId) || actualId
-  const val = props.modelValue[existingKey]
-  if (Array.isArray(val)) return val
-  if (typeof val === 'string') {
-    if (val.includes(',')) {
-      return val.split(',').map(s => s.trim()).filter(Boolean)
-    }
-    return [val]
-  }
-  return []
+const updateCategory = (catId: string, newValue: string[]) => {
+  emit('update:modelValue', {
+    tags: {
+      ...(props.modelValue.tags || {}),
+      [catId]: newValue,
+    },
+  })
 }
 </script>
 
 <template>
   <div class="space-y-4">
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-      <div 
-        v-for="section in orderedSections" 
-        :key="section.id" 
+      <div
+        v-for="section in orderedSections"
+        :key="section.id"
         class="flex flex-col gap-3 p-4 bg-terminal-black/20 border border-terminal-gray rounded-lg hover:border-terminal-accent/30 transition-all"
       >
         <div class="flex items-center justify-between border-b border-terminal-gray/30 pb-2 mb-1">
@@ -62,7 +56,7 @@ const getModelValueForCategory = (actualId: string): string[] => {
             {{ section.label }}
           </span>
           <span v-if="getModelValueForCategory(section.id).length > 0" class="text-[10px] text-terminal-accent font-mono bg-terminal-accent/10 px-1.5 py-0.5 rounded-full border border-terminal-accent/20">
-              {{ getModelValueForCategory(section.id).length }}
+            {{ getModelValueForCategory(section.id).length }}
           </span>
         </div>
 

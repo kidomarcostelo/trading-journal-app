@@ -1,46 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { Trade } from '~/types'
+import { useAnalytics } from '~/composables/useAnalytics'
 
 const props = defineProps<{
-  trades: any[]
+  trades: Trade[]
 }>()
 
+const { calculateSummaryMetrics } = useAnalytics()
+
 const stats = computed(() => {
-  if (!props.trades || props.trades.length === 0) {
-    return { count: 0, pnl: 0, winRate: 0 }
-  }
-
-  const getVal = (obj: any, key: string) => {
-    const foundKey = Object.keys(obj).find(k => k.toLowerCase() === key.toLowerCase())
-    return foundKey ? obj[foundKey] : undefined
-  }
-
-  const parsePnL = (val: any): number => {
-    if (typeof val === 'number') return val
-    if (!val) return 0
-    // Remove currency symbols, commas, and spaces
-    const clean = String(val).replace(/[^0-9.-]/g, '')
-    const num = parseFloat(clean)
-    return isNaN(num) ? 0 : num
-  }
-
-  const closedTrades = props.trades.filter(t => (getVal(t, 'status') || '').toLowerCase() === 'closed')
-  const count = closedTrades.length
-  
-  // Calculate Total PnL
-  const pnl = props.trades.reduce((sum, t) => sum + parsePnL(getVal(t, 'pnl')), 0)
-
-  // Calculate Win Rate (based on CLOSED trades only)
-  const wins = closedTrades.filter(t => parsePnL(getVal(t, 'pnl')) > 0).length
-  
-  const winRate = closedTrades.length > 0 
-    ? (wins / closedTrades.length) * 100 
-    : 0
-
+  const summary = calculateSummaryMetrics(props.trades || [])
   return {
-    count,
-    pnl: pnl.toFixed(2),
-    winRate: winRate.toFixed(1)
+    count: summary.closedCount,
+    pnl: summary.totalPnL.toFixed(2),
+    winRate: summary.winRate.toFixed(1),
   }
 })
 </script>
@@ -62,7 +36,7 @@ const stats = computed(() => {
     <!-- Total PnL -->
     <div class="bg-terminal-black border border-terminal-gray/30 rounded p-3 flex flex-col items-center">
       <span class="text-[10px] uppercase font-bold text-terminal-text/60 tracking-wider">Total PnL</span>
-      <span 
+      <span
         class="text-xl font-bold"
         :class="Number(stats.pnl) > 0 ? 'text-emerald-400' : Number(stats.pnl) < 0 ? 'text-rose-400' : 'text-terminal-highlight'"
       >

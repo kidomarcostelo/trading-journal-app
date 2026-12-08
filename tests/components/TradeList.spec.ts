@@ -5,8 +5,8 @@ import TradeSummaryCard from '../../components/TradeSummaryCard.vue'
 
 describe('TradeList', () => {
   const mockTrades = [
-    { 'ID': '1', 'Pair': 'BTC/USD' },
-    { 'ID': '2', 'Pair': 'ETH/USD' }
+    { id: '1', pair: 'BTC/USD' },
+    { id: '2', pair: 'ETH/USD' }
   ]
 
   it('renders a list of trade cards', () => {

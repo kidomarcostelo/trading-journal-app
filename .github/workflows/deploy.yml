@@ -3,6 +3,7 @@ name: CI/CD Workflow
 on:
   push:
     branches: [ master, develop ]
+  workflow_dispatch:
 
 env:
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
@@ -53,18 +54,46 @@ jobs:
         docker build -t us-central1-docker.pkg.dev/${{ env.PROJECT_ID }}/cloud-run-source-repo/${{ env.SERVICE_NAME }}:${{ github.sha }} .
         docker push us-central1-docker.pkg.dev/${{ env.PROJECT_ID }}/cloud-run-source-repo/${{ env.SERVICE_NAME }}:${{ github.sha }}
 
+    - name: Write Cloud Run env vars file
+      env:
+        NUXT_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+        NUXT_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        NUXT_SESSION_PASSWORD: ${{ secrets.NUXT_SESSION_PASSWORD }}
+        NUXT_ALLOWED_EMAIL: ${{ secrets.ALLOWED_EMAIL }}
+        NUXT_GOOGLE_SERVICE_ACCOUNT_EMAIL: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_EMAIL }}
+        NUXT_GOOGLE_PRIVATE_KEY: ${{ secrets.GOOGLE_PRIVATE_KEY }}
+        NUXT_GOOGLE_SPREADSHEET_ID: ${{ secrets.GOOGLE_SPREADSHEET_ID }}
+        NUXT_DEMO_SPREADSHEET_ID: ${{ secrets.DEMO_SPREADSHEET_ID || '1jK13-Hx5HtvrFue9eg4SbB8JWrnAznua6xkNB2pinEw' }}
+      run: |-
+        python3 - <<'PY'
+        import json, os
+
+        keys = [
+            "NUXT_OAUTH_GOOGLE_CLIENT_ID",
+            "NUXT_OAUTH_GOOGLE_CLIENT_SECRET",
+            "NUXT_SESSION_PASSWORD",
+            "NUXT_ALLOWED_EMAIL",
+            "NUXT_GOOGLE_SERVICE_ACCOUNT_EMAIL",
+            "NUXT_GOOGLE_PRIVATE_KEY",
+            "NUXT_GOOGLE_SPREADSHEET_ID",
+            "NUXT_DEMO_SPREADSHEET_ID",
+        ]
+        env_file = os.path.join(os.environ["RUNNER_TEMP"], "cloudrun-env.yaml")
+        with open(env_file, "w", encoding="utf-8") as f:
+            for key in keys:
+                f.write(f"{key}: {json.dumps(os.environ.get(key, ''))}\n")
+        PY
+
     - name: Deploy to Cloud Run
-      uses: google-github-actions/deploy-cloudrun@v2
-      with:
-        service: ${{ env.SERVICE_NAME }}
-        region: ${{ env.REGION }}
-        image: us-central1-docker.pkg.dev/${{ env.PROJECT_ID }}/cloud-run-source-repo/${{ env.SERVICE_NAME }}:${{ github.sha }}
-        env_vars: |-
-          NUXT_OAUTH_GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
-          NUXT_OAUTH_GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
-          NUXT_SESSION_PASSWORD=${{ secrets.NUXT_SESSION_PASSWORD }}
-          NUXT_ALLOWED_EMAIL=${{ secrets.ALLOWED_EMAIL }}
-          NUXT_GOOGLE_SERVICE_ACCOUNT_EMAIL=${{ secrets.GOOGLE_SERVICE_ACCOUNT_EMAIL }}
-          NUXT_GOOGLE_PRIVATE_KEY=${{ secrets.GOOGLE_PRIVATE_KEY }}
-          NUXT_GOOGLE_SPREADSHEET_ID=${{ secrets.GOOGLE_SPREADSHEET_ID }}
-          NUXT_DEMO_SPREADSHEET_ID=${{ secrets.DEMO_SPREADSHEET_ID || '1jK13-Hx5HtvrFue9eg4SbB8JWrnAznua6xkNB2pinEw' }}
+      run: |-
+        gcloud run deploy "${{ env.SERVICE_NAME }}" \
+          --project="${{ env.PROJECT_ID }}" \
+          --region="${{ env.REGION }}" \
+          --image="us-central1-docker.pkg.dev/${{ env.PROJECT_ID }}/cloud-run-source-repo/${{ env.SERVICE_NAME }}:${{ github.sha }}" \
+          --env-vars-file="$RUNNER_TEMP/cloudrun-env.yaml" \
+          --update-labels="managed-by=github-actions,commit-sha=${{ github.sha }}" \
+          --quiet
+
+    - name: Clean up Cloud Run env vars file
+      if: always()
+      run: rm -f "$RUNNER_TEMP/cloudrun-env.yaml"

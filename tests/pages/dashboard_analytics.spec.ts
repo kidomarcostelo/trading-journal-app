@@ -44,17 +44,25 @@ vi.mock('~/composables/useUI', () => ({
   })
 }))
 
-// Mock settings
-vi.mock('~/composables/useSettings', () => ({
-  useSettings: () => ({
-    settings: ref({ panels: [] }),
-    loading: ref(false),
-    fetchSettings: vi.fn()
+// Mock Journal Configuration
+vi.mock('~/composables/useJournalConfiguration', () => ({
+  useJournalConfiguration: () => ({
+    categories: ref([]),
+    panels: ref([]),
+    visibleTradeFormChips: ref([]),
+    strategyChecklists: ref({}),
+    isLoading: ref(false),
+    loadConfiguration: vi.fn(),
+    resetConfiguration: vi.fn(),
   })
 }))
 
-vi.stubGlobal('useState', vi.fn((key, init) => {
-  return { value: init ? init() : null }
+const stateStore = new Map<string, ReturnType<typeof ref>>()
+vi.stubGlobal('useState', vi.fn((key: string, init?: () => unknown) => {
+  if (!stateStore.has(key)) {
+    stateStore.set(key, ref(init ? init() : null))
+  }
+  return stateStore.get(key)
 }))
 
 vi.stubGlobal('useUserSession', vi.fn().mockReturnValue({
@@ -63,33 +71,6 @@ vi.stubGlobal('useUserSession', vi.fn().mockReturnValue({
 }))
 
 vi.stubGlobal('$fetch', vi.fn())
-
-vi.mock('~/composables/useTrades', () => ({
-  useTrades: vi.fn((trades) => ({
-    filterPeriod: ref('week'),
-    sortBy: ref('Date'),
-    sortDir: ref('desc'),
-    filteredTrades: computed(() => trades.value)
-  }))
-}))
-
-vi.mock('~/composables/useAutoSave', () => ({
-  useAutoSave: vi.fn(() => ({
-    saveMode: ref('auto'),
-    isDirty: ref(false),
-    dirtyTradeIds: ref(new Set()),
-    isLoading: ref(false),
-    trackChange: vi.fn(),
-    triggerSave: vi.fn(),
-    onNavigate: vi.fn()
-  }))
-}))
-
-vi.mock('~/composables/useToast', () => ({
-  useToast: vi.fn(() => ({
-    addToast: vi.fn()
-  }))
-}))
 
 vi.mock('~/composables/useDuration', () => ({
   useDuration: vi.fn(() => ({
@@ -139,8 +120,9 @@ const mountSuspense = () => {
 
 describe('Dashboard Analytics Tab', () => {
   beforeEach(() => {
+    stateStore.clear()
     vi.clearAllMocks()
-    mockTradesData.value = [{ id: '1', Pair: 'BTC/USD', Status: 'Open' }]
+    mockTradesData.value = [{ id: '1', pair: 'BTC/USD', status: 'Open' }]
   })
 
   it('renders Analytics tab and switches content', async () => {

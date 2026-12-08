@@ -1,66 +1,125 @@
 import { google } from 'googleapis'
+import type { SheetsClient } from '../repositories/googleSheetsTradeAdapter'
 
-export const getSheetsClient = async () => {
-  const config = useRuntimeConfig()
-  const serviceAccountEmail = config.googleServiceAccountEmail
-  let privateKey = config.googlePrivateKey
+export const GOOGLE_SHEETS_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'] as const
 
-  if (!serviceAccountEmail || !privateKey) {
-    const errorMsg = 'Google Service Account credentials are missing. Check GOOGLE_SERVICE_ACCOUNT_EMAIL and GOOGLE_PRIVATE_KEY environment variables.'
-    console.error(`[GoogleSheets] ${errorMsg}`)
-    throw new Error(errorMsg)
-  }
+export interface ServiceAccountCredentials {
+  clientEmail: string
+  privateKey: string
+}
 
-  // Robust Private Key Parsing:
-  privateKey = privateKey.trim()
-  
-  // Clean up quotes if wrapped
-  if (privateKey.startsWith('"') && privateKey.endsWith('"')) {
+export interface ServiceAccountCredentialSource {
+  email?: string
+  privateKey?: string
+  env?: Record<string, string | undefined>
+}
+
+/**
+ * Normalize raw Service Account PEM private keys across quoted strings,
+ * Base64-encoded secrets, literal `\n` escapes, and broken whitespace.
+ */
+export function normalizeServiceAccountPrivateKey(rawPrivateKey: string): string {
+  let privateKey = rawPrivateKey.trim()
+
+  if (
+    (privateKey.startsWith('"') && privateKey.endsWith('"')) ||
+    (privateKey.startsWith("'") && privateKey.endsWith("'"))
+  ) {
     privateKey = privateKey.slice(1, -1)
   }
 
-  // Check if the key is Base64 encoded (doesn't start with hyphen)
-  // If so, decode it first
   if (!privateKey.startsWith('-----')) {
     try {
       const decoded = Buffer.from(privateKey, 'base64').toString('utf-8')
       if (decoded.includes('-----BEGIN PRIVATE KEY-----')) {
         privateKey = decoded
       }
-    } catch (e) {
-      // Ignore error, assume it's just a malformed plain key if decode fails
+    } catch {
+      // Ignore malformed base64 and fall through to PEM normalization
     }
   }
 
   const header = '-----BEGIN PRIVATE KEY-----'
   const footer = '-----END PRIVATE KEY-----'
-  
+
   if (privateKey.includes(header) && privateKey.includes(footer)) {
-    // 1. Extract the content between header and footer
     const startIdx = privateKey.indexOf(header) + header.length
     const endIdx = privateKey.indexOf(footer)
-    let body = privateKey.substring(startIdx, endIdx)
-    
-    // 2. Nuclear Clean: Remove all literal "\n" strings, actual newlines, and all whitespace
-    // This makes the parser immune to how the secret is pasted (single line, multi-line, escaped, etc.)
-    body = body.replace(/\\n/g, '') // Remove backslash-n
-    body = body.replace(/\s/g, '')   // Remove all whitespace/newlines
-    
-    // 3. Reconstruct perfectly with real newlines
+    const body = privateKey
+      .substring(startIdx, endIdx)
+      .replace(/\\n/g, '')
+      .replace(/\s/g, '')
     privateKey = `${header}\n${body}\n${footer}`
   }
 
+  return privateKey
+}
+
+/**
+ * Resolve Service Account credentials from explicit values or standard / NUXT_ env vars.
+ */
+export function loadServiceAccountCredentials(
+  source: ServiceAccountCredentialSource = {}
+): ServiceAccountCredentials | null {
+  const env = source.env ?? process.env
+  const clientEmail = (
+    source.email ??
+    env.GOOGLE_SERVICE_ACCOUNT_EMAIL ??
+    env.NUXT_GOOGLE_SERVICE_ACCOUNT_EMAIL ??
+    ''
+  ).trim()
+  const rawPrivateKey =
+    source.privateKey ??
+    env.GOOGLE_PRIVATE_KEY ??
+    env.NUXT_GOOGLE_PRIVATE_KEY ??
+    ''
+
+  if (!clientEmail || !rawPrivateKey.trim()) {
+    return null
+  }
+
+  return {
+    clientEmail,
+    privateKey: normalizeServiceAccountPrivateKey(rawPrivateKey),
+  }
+}
+
+/**
+ * Instantiate an authenticated Google Sheets v4 client from Service Account credentials.
+ */
+export async function createServiceAccountSheetsClient(
+  credentials: ServiceAccountCredentials
+): Promise<SheetsClient> {
   const auth = new google.auth.GoogleAuth({
     credentials: {
-      client_email: serviceAccountEmail,
-      private_key: privateKey,
+      client_email: credentials.clientEmail,
+      private_key: credentials.privateKey,
     },
-    scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+    scopes: [...GOOGLE_SHEETS_SCOPES],
   })
 
   const authClient = await auth.getClient()
+  return google.sheets({
+    version: 'v4',
+    auth: authClient as Parameters<typeof google.sheets>[0]['auth'],
+  }) as unknown as SheetsClient
+}
 
-  return google.sheets({ version: 'v4', auth: authClient as any })
+export const getSheetsClient = async (): Promise<SheetsClient> => {
+  const config = useRuntimeConfig()
+  const credentials = loadServiceAccountCredentials({
+    email: config.googleServiceAccountEmail,
+    privateKey: config.googlePrivateKey,
+    env: {},
+  })
+
+  if (!credentials) {
+    const errorMsg = 'Google Service Account credentials are missing. Check GOOGLE_SERVICE_ACCOUNT_EMAIL and GOOGLE_PRIVATE_KEY environment variables.'
+    console.error(`[GoogleSheets] ${errorMsg}`)
+    throw new Error(errorMsg)
+  }
+
+  return createServiceAccountSheetsClient(credentials)
 }
 
 export function getColumnLetter(index: number): string {
@@ -72,69 +131,39 @@ export function getColumnLetter(index: number): string {
   return letter;
 }
 
-export async function findRowIndexById(client: any, spreadsheetId: string, tradeId: string | number): Promise<number> {
-  // 1. Fetch Headers
-  const headerResponse = await client.spreadsheets.values.get({
-    spreadsheetId,
-    range: 'Master!1:1',
-  })
-
-  const headers = headerResponse.data.values?.[0]
-  if (!headers || headers.length === 0) {
-    throw new Error('Master sheet has no headers.')
-  }
-
-  // 2. Find ID Column
-  const idIndex = headers.findIndex((h: string) => h.toLowerCase() === 'id')
-  if (idIndex === -1) {
-    throw new Error('ID column not found in sheet.')
-  }
-
-  const colLetter = getColumnLetter(idIndex)
-  const idResponse = await client.spreadsheets.values.get({
-    spreadsheetId,
-    range: `Master!${colLetter}:${colLetter}`,
-  })
-
-  const idValues = idResponse.data.values?.flat() || []
-  
-  let sheetRowIndex = -1
-
-  // Check if ID is a generated "row-X" ID
-  if (String(tradeId).startsWith('row-')) {
-    const dataIndex = parseInt(String(tradeId).replace('row-', ''), 10)
-    if (!isNaN(dataIndex)) {
-      // dataIndex 0 is the first row AFTER header.
-      // Header is Row 1. Data Row 0 is Row 2.
-      sheetRowIndex = dataIndex + 2
+export async function deleteRow(
+  client: {
+    spreadsheets: {
+      get(params: { spreadsheetId: string }): Promise<{
+        data: { sheets?: Array<{ properties?: { title?: string | null; sheetId?: number | null } | null }> | null }
+      }>
+      batchUpdate(params: {
+        spreadsheetId: string
+        requestBody: {
+          requests: Array<{
+            deleteDimension: {
+              range: { sheetId: number | null | undefined; dimension: string; startIndex: number; endIndex: number }
+            }
+          }>
+        }
+      }): Promise<unknown>
     }
-  }
-
-  // If not found yet, try standard lookup
-  if (sheetRowIndex === -1) {
-    // idValues[0] is Header 'ID'. idValues[1] is row 2.
-    const rowIndexInData = idValues.findIndex((val: string) => String(val) === String(tradeId))
-    if (rowIndexInData !== -1) {
-      sheetRowIndex = rowIndexInData + 1 // 1-based row index
-    }
-  }
-  
-  return sheetRowIndex
-}
-
-export async function deleteRow(client: any, spreadsheetId: string, rowIndex: number) {
+  },
+  spreadsheetId: string,
+  rowIndex: number
+) {
   // To use deleteDimension, we need the sheetId (the internal numeric ID, not the spreadsheetId)
   // We can fetch it by name 'Master'
   const sheetInfo = await client.spreadsheets.get({
     spreadsheetId,
   })
 
-  const sheet = sheetInfo.data.sheets?.find((s: any) => s.properties.title === 'Master')
+  const sheet = sheetInfo.data.sheets?.find(s => s.properties?.title === 'Master')
   if (!sheet) {
     throw new Error("Sheet 'Master' not found.")
   }
 
-  const sheetId = sheet.properties.sheetId
+  const sheetId = sheet.properties?.sheetId
 
   await client.spreadsheets.batchUpdate({
     spreadsheetId,
@@ -153,4 +182,74 @@ export async function deleteRow(client: any, spreadsheetId: string, rowIndex: nu
       ]
     }
   })
+}
+
+export function isMissingSheetRangeError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const record = error as { message?: unknown; code?: unknown; status?: unknown; statusCode?: unknown }
+  const code = record.code ?? record.status ?? record.statusCode
+  const msg = typeof record.message === 'string' ? record.message : ''
+  return code === 400 || msg.includes('Unable to parse range')
+}
+
+type SheetCreatorClient = SheetsClient & {
+  spreadsheets: {
+    batchUpdate(params: {
+      spreadsheetId: string
+      requestBody: {
+        requests: Array<unknown>
+      }
+    }): Promise<unknown>
+  }
+}
+
+/**
+ * Ensure a worksheet tab exists on the target spreadsheet, optionally seeding a header row on creation.
+ */
+export async function ensureSheetExists(
+  client: SheetsClient,
+  spreadsheetId: string,
+  sheetTitle: string,
+  headerRow?: string[]
+): Promise<void> {
+  if (typeof client.spreadsheets?.get !== 'function' || typeof client.spreadsheets?.batchUpdate !== 'function') {
+    return
+  }
+  try {
+    const spreadsheet = await client.spreadsheets.get({ spreadsheetId })
+    const sheetExists = spreadsheet.data.sheets?.some(
+      s => s.properties?.title === sheetTitle
+    )
+
+    if (!sheetExists) {
+      await (client as SheetCreatorClient).spreadsheets.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+          requests: [
+            {
+              addSheet: {
+                properties: {
+                  title: sheetTitle,
+                },
+              },
+            },
+          ],
+        },
+      })
+
+      if (headerRow && headerRow.length > 0 && typeof client.spreadsheets?.values?.update === 'function') {
+        await client.spreadsheets.values.update({
+          spreadsheetId,
+          range: `${sheetTitle}!A1:${getColumnLetter(headerRow.length - 1)}1`,
+          valueInputOption: 'USER_ENTERED',
+          requestBody: {
+            values: [headerRow],
+          },
+        })
+      }
+    }
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Unknown error'
+    console.error(`[GoogleSheets] Error ensuring sheet '${sheetTitle}' exists:`, msg)
+  }
 }

@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { getSheetsClient, getColumnLetter, findRowIndexById, deleteRow } from '../../../server/utils/googleSheets'
+import {
+  createServiceAccountSheetsClient,
+  deleteRow,
+  getColumnLetter,
+  getSheetsClient,
+  loadServiceAccountCredentials,
+  normalizeServiceAccountPrivateKey,
+} from '../../../server/utils/googleSheets'
 import { google } from 'googleapis'
 
 // Mock useRuntimeConfig
@@ -55,47 +62,6 @@ describe('googleSheets utility', () => {
       expect(getColumnLetter(0)).toBe('A')
       expect(getColumnLetter(25)).toBe('Z')
       expect(getColumnLetter(26)).toBe('AA')
-    })
-  })
-
-  describe('findRowIndexById', () => {
-    it('finds row index for a standard ID', async () => {
-      const mockClient = mockSheets
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID', 'Other']] }
-      })
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID'], ['id-1'], ['id-2']] }
-      })
-
-      const index = await findRowIndexById(mockClient, 'sid', 'id-2')
-      expect(index).toBe(3) // Header is 1, id-1 is 2, id-2 is 3
-    })
-
-    it('finds row index for a row-X ID', async () => {
-      const mockClient = mockSheets
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID', 'Other']] }
-      })
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID'], ['id-1'], ['id-2']] }
-      })
-
-      const index = await findRowIndexById(mockClient, 'sid', 'row-0')
-      expect(index).toBe(2) // row-0 corresponds to the first data row (Row 2)
-    })
-
-    it('returns -1 if ID not found', async () => {
-      const mockClient = mockSheets
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID']] }
-      })
-      mockClient.spreadsheets.values.get.mockResolvedValueOnce({
-        data: { values: [['ID'], ['id-1']] }
-      })
-
-      const index = await findRowIndexById(mockClient, 'sid', 'nonexistent')
-      expect(index).toBe(-1)
     })
   })
 
@@ -216,6 +182,49 @@ describe('googleSheets utility', () => {
         private_key: rawKey, // Should be decoded back to original
       },
       scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+    })
+  })
+
+  describe('shared service account credential loader', () => {
+    it('normalizes quoted keys cleanly', () => {
+      const quoted = '"-----BEGIN PRIVATE KEY-----\\nABC\\n-----END PRIVATE KEY-----"'
+      expect(normalizeServiceAccountPrivateKey(quoted)).toBe(
+        '-----BEGIN PRIVATE KEY-----\nABC\n-----END PRIVATE KEY-----'
+      )
+    })
+
+    it('loads credentials from standard and NUXT_ prefixed env keys', () => {
+      const creds = loadServiceAccountCredentials({
+        env: {
+          NUXT_GOOGLE_SERVICE_ACCOUNT_EMAIL: 'cli@project.iam.gserviceaccount.com',
+          NUXT_GOOGLE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\\nXYZ\\n-----END PRIVATE KEY-----',
+        },
+      })
+
+      expect(creds).toEqual({
+        clientEmail: 'cli@project.iam.gserviceaccount.com',
+        privateKey: '-----BEGIN PRIVATE KEY-----\nXYZ\n-----END PRIVATE KEY-----',
+      })
+    })
+
+    it('returns null when service account credentials are incomplete', () => {
+      expect(loadServiceAccountCredentials({ env: { GOOGLE_SERVICE_ACCOUNT_EMAIL: 'only@email.com' } })).toBeNull()
+    })
+
+    it('creates a sheets v4 client from normalized credentials', async () => {
+      const client = await createServiceAccountSheetsClient({
+        clientEmail: 'sa@example.com',
+        privateKey: '-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----',
+      })
+
+      expect(client).toBeDefined()
+      expect(google.auth.GoogleAuth).toHaveBeenCalledWith({
+        credentials: {
+          client_email: 'sa@example.com',
+          private_key: '-----BEGIN PRIVATE KEY-----\nKEY\n-----END PRIVATE KEY-----',
+        },
+        scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+      })
     })
   })
 })

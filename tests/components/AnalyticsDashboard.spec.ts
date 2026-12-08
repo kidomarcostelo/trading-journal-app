@@ -1,144 +1,138 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { defineComponent, h } from 'vue'
 import AnalyticsDashboard from '../../components/AnalyticsDashboard.vue'
+import type { Trade } from '~/types'
 
-// Mock useAnalytics
-vi.mock('~/composables/useAnalytics', () => {
-  const parseNumber = (val: any): number => {
-    if (typeof val === 'number') return val
-    if (!val) return 0
-    const clean = String(val).replace(/[^0-9.-]/g, '')
-    const num = parseFloat(clean)
-    return isNaN(num) ? 0 : num
-  }
+vi.mock('lucide-vue-next', () => ({
+  TrendingUp: { render: () => h('div') },
+  TrendingDown: { render: () => h('div') },
+  Percent: { render: () => h('div') },
+  Activity: { render: () => h('div') },
+  Clock: { render: () => h('div') },
+  Award: { render: () => h('div') },
+  Brain: { render: () => h('div') },
+  Compass: { render: () => h('div') },
+  RefreshCw: { render: () => h('div') },
+  Database: { render: () => h('div') },
+  AlertCircle: { render: () => h('div') },
+  RefreshCcw: { render: () => h('div') },
+  ShieldCheck: { render: () => h('div') },
+}))
 
-  const getVal = (obj: any, key: string) => {
-    if (!obj) return undefined
-    const keys = Object.keys(obj)
-    const lowerTarget = key.toLowerCase().trim()
-    const foundKey = keys.find(k => k.toLowerCase().trim() === lowerTarget)
-    return foundKey ? obj[foundKey] : undefined
-  }
+const fetchSpy = vi.fn()
+vi.stubGlobal('$fetch', fetchSpy)
 
-  const isClosed = (t: any) => {
-    const status = String(getVal(t, 'status') || '').toLowerCase().trim()
-    return status === 'closed'
-  }
-
-  return {
-    useAnalytics: () => ({
-      calculateProfitFactor: () => 2.5,
-      calculateWinRate: () => 60.0,
-      calculateExpectancy: () => 150.0,
-      calculateAverageRMultiple: () => 0,
-      calculateAverageHoldingTime: () => ({ wins: 86400000, losses: 172800000 }), // 1d, 2d
-      calculateBehavioralStats: () => ({
-        executionRate: 95.0,
-        mentalDistribution: { A: 10, B: 5, C: 2 },
-        emotionFrequency: { 'Calm': 8, 'Greed': 3 },
-        tacticalCategoryDistribution: { 'A': 5 },
-        tacticalSkillFrequency: { 'X': 2 }
-      }),
-      fetchRiskData: vi.fn().mockResolvedValue({
-        riskOfRuin: 0.05,
-        equityCurve: []
-      }),
-      calculateMaxDrawdown: vi.fn().mockReturnValue(5.0),
-      calculateMaxConsecutiveLosses: vi.fn().mockReturnValue(2),
-      parseNumber,
-      getVal,
-      isClosed
-    })
-  }
+const EquityCurveChartStub = defineComponent({
+  name: 'EquityCurveChart',
+  props: ['data'],
+  template: '<div data-testid="equity-curve-chart" />',
 })
 
-// Mock useToast
-vi.mock('~/composables/useToast', () => ({
-  useToast: () => ({
-    addToast: vi.fn()
-  })
-}))
+const PerformanceHeatmapStub = defineComponent({
+  name: 'PerformanceHeatmap',
+  props: ['trades'],
+  template: '<div data-testid="performance-heatmap" />',
+})
 
-// Mock useDuration to format the holding time
-vi.mock('~/composables/useDuration', () => ({
-  useDuration: () => ({
-    formatDuration: (ms: number) => ms === 86400000 ? '1d' : '2d'
-  })
-}))
+const RiskDashboardStub = defineComponent({
+  name: 'RiskDashboard',
+  props: ['trades'],
+  template: '<div data-testid="risk-dashboard" />',
+})
+
+function makeTrade(overrides: Partial<Trade> = {}): Trade {
+  return {
+    id: '1',
+    createdAt: '2024-02-01T10:00:00.000Z',
+    pair: 'BTC/USD',
+    direction: 'Long',
+    status: 'Closed',
+    date: '2024-02-01',
+    beforePictures: [],
+    afterPictures: [],
+    checklistRulesChecked: [],
+    mentalGame: [],
+    tacticalSkill: [],
+    tags: {},
+    customFields: {},
+    ...overrides,
+  }
+}
 
 describe('AnalyticsDashboard', () => {
-  it('renders core metrics correctly', () => {
-    const wrapper = mount(AnalyticsDashboard, {
-      props: {
-        trades: [{ id: '1', status: 'Closed' } as any]
-      }
-    })
-
-    expect(wrapper.text()).toContain('Profit Factor')
-    expect(wrapper.text()).toContain('2.5')
-    
-    expect(wrapper.text()).toContain('Win Rate')
-    expect(wrapper.text()).toContain('60%')
-
-    expect(wrapper.text()).toContain('Expectancy')
-    expect(wrapper.text()).toContain('150')
+  beforeEach(() => {
+    fetchSpy.mockReset()
   })
 
-  it('renders average holding times', () => {
+  it('computes real summary metrics and equity curve in-process without calling /api/analytics/risk', () => {
+    const trades: Trade[] = [
+      makeTrade({
+        id: '1',
+        status: 'Closed',
+        pnl: 200,
+        risk: 100,
+        rulesFollowed: true,
+        mentalCategory: 'A-Game',
+        createdAt: '2024-02-01T10:00:00.000Z',
+        exitDate: '2024-02-01T12:00:00.000Z',
+        date: '2024-02-01',
+      }),
+      makeTrade({
+        id: '2',
+        status: 'closed',
+        pnl: -100,
+        risk: 100,
+        rulesFollowed: false,
+        mentalCategory: 'B-Game',
+        createdAt: '2024-02-02T10:00:00.000Z',
+        exitDate: '2024-02-02T11:00:00.000Z',
+        date: '2024-02-02',
+      }),
+      makeTrade({
+        id: '3',
+        status: 'Open',
+        pnl: 5000,
+        risk: 100,
+        rulesFollowed: true,
+        date: '2024-02-03',
+      }),
+    ]
+
     const wrapper = mount(AnalyticsDashboard, {
-      props: {
-        trades: [{ id: '1', status: 'Closed' } as any]
-      }
-    })
-
-    expect(wrapper.text()).toContain('Avg Hold (Win)')
-    expect(wrapper.text()).toContain('1d')
-
-    expect(wrapper.text()).toContain('Avg Hold (Loss)')
-    expect(wrapper.text()).toContain('2d')
-  })
-
-  it('renders backfill section', () => {
-    const wrapper = mount(AnalyticsDashboard, {
-      props: {
-        trades: [{ id: '1', status: 'Closed' } as any]
-      }
-    })
-
-    expect(wrapper.text()).toContain('Backfill MAE/MFE')
-    expect(wrapper.text()).toContain('Run Backfill')
-  })
-
-  it('renders charts section', () => {
-    const wrapper = mount(AnalyticsDashboard, {
-      props: {
-        trades: []
-      },
+      props: { trades },
       global: {
         stubs: {
-          'EquityCurveChart': true,
-          'PerformanceHeatmap': true,
-          'RiskDashboard': true
-        }
-      }
+          EquityCurveChart: EquityCurveChartStub,
+          PerformanceHeatmap: PerformanceHeatmapStub,
+          RiskDashboard: RiskDashboardStub,
+        },
+      },
     })
 
-    expect(wrapper.findComponent({ name: 'EquityCurveChart' }).exists()).toBe(true)
-    expect(wrapper.findComponent({ name: 'PerformanceHeatmap' }).exists()).toBe(true)
-  })
+    expect(fetchSpy).not.toHaveBeenCalled()
 
-  it('renders behavioral metrics', () => {
-    const wrapper = mount(AnalyticsDashboard, {
-      props: {
-        trades: [{ id: '1', status: 'Closed' } as any]
-      }
-    })
+    const text = wrapper.text()
+    expect(text).toContain('Net PnL')
+    expect(text).toContain('+100')
+    expect(text).toContain('Win Rate')
+    expect(text).toContain('50%')
+    expect(text).toContain('Profit Factor')
+    expect(text).toContain('Expectancy')
+    expect(text).toContain('Closed Trades')
+    expect(text).toContain('0.5R')
+    expect(text).toContain('50%')
+    expect(text).toContain('0d 2h')
+    expect(text).toContain('0d 1h')
+    expect(text).toContain('A-Game')
+    expect(text).toContain('B-Game')
+    expect(text).toContain('Run Backfill')
 
-    expect(wrapper.text()).toContain('Execution %')
-    expect(wrapper.text()).toContain('95%')
-    expect(wrapper.text()).toContain('Mental Distribution')
-    expect(wrapper.text()).toContain('Common Emotions')
-    expect(wrapper.text()).toContain('Calm')
-    expect(wrapper.text()).toContain('8')
+    const equityChart = wrapper.findComponent(EquityCurveChartStub)
+    expect(equityChart.props('data')).toEqual([
+      { date: 'Initial', equity: 10000 },
+      { date: '2024-02-01T12:00:00.000Z', equity: 10200 },
+      { date: '2024-02-02T11:00:00.000Z', equity: 10100 },
+    ])
   })
 })

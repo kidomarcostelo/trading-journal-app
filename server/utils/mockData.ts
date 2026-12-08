@@ -1,70 +1,19 @@
 import type { Trade, ChipCategory } from '~/types'
+import { DEFAULT_DEMO_CONFIGURATION } from '../../utils/journalConfiguration'
+import { buildCreatedTrade, normalizeStringArray } from '../repositories/tradeSchema'
 
-export const DEFAULT_MOCK_CHIPS: ChipCategory[] = [
-  {
-    id: 'Strategies',
-    values: ['Breakout', 'Pullback', 'Gap & Go', 'VWAP Bounce', 'Mean Reversion', 'Trend Continuation', 'Support/Resistance']
-  },
-  {
-    id: 'Setups',
-    values: ['A+ High Probability', 'Flag Break', 'Double Bottom', 'Opening Range Breakout', 'Liquidity Sweep', 'Retest']
-  },
-  {
-    id: 'Emotions',
-    values: ['Disciplined', 'Calm & Patient', 'Slight FOMO', 'Hesitant', 'Confident', 'Revenge Tendency', 'Fully Focused']
-  },
-  {
-    id: 'Timeframe',
-    values: ['1m', '5m', '15m', '1h', '4h', 'Daily', 'Weekly']
-  },
-  {
-    id: 'RiskProfile',
-    values: ['1R Conservative', '2R Standard', '3R+ Aggressive', 'Scaled Entry']
-  }
-]
+export const DEFAULT_MOCK_CHIPS: ChipCategory[] = DEFAULT_DEMO_CONFIGURATION.categories
 
 export const DEFAULT_MOCK_SETTINGS = {
   chip_layout: {
-    panels: [
-      { id: 'Strategies', title: 'Strategies', chip_ids: ['Strategies'] },
-      { id: 'Setups', title: 'Setups', chip_ids: ['Setups'] },
-      { id: 'Emotions', title: 'Emotions & Psychology', chip_ids: ['Emotions'] },
-      { id: 'Timeframe', title: 'Timeframe', chip_ids: ['Timeframe'] }
-    ]
+    panels: DEFAULT_DEMO_CONFIGURATION.panels,
+    visibleTradeFormChips: DEFAULT_DEMO_CONFIGURATION.visibleTradeFormChips,
   },
-  strategyChecklists: {
-    'Breakout Strategy': {
-      rules: [
-        { description: 'Daily chart in confirmed uptrend (above 20 EMA)', weight: 25, isMandatory: true },
-        { description: 'Volume on breakout > 1.5x 20-day average', weight: 25, isMandatory: true },
-        { description: 'Defined risk level & stop loss placed prior to entry', weight: 25, isMandatory: true },
-        { description: 'Risk to reward ratio >= 2:1', weight: 15, isMandatory: false },
-        { description: 'Catalyst or news confirmation aligned', weight: 10, isMandatory: false }
-      ],
-      tiers: [
-        { label: 'Tier 1 (A+)', threshold: 90 },
-        { label: 'Tier 2 (B)', threshold: 75 },
-        { label: 'Tier 3 (C)', threshold: 60 }
-      ]
-    },
-    'Pullback Strategy': {
-      rules: [
-        { description: 'Key support level retested on lower volume', weight: 30, isMandatory: true },
-        { description: 'Bullish reversal candlestick pattern formed', weight: 30, isMandatory: true },
-        { description: 'Risk clearly defined below support swing low', weight: 20, isMandatory: true },
-        { description: 'Market index (SPY/QQQ) confirming direction', weight: 20, isMandatory: false }
-      ],
-      tiers: [
-        { label: 'Tier 1 (A+)', threshold: 85 },
-        { label: 'Tier 2 (B)', threshold: 70 },
-        { label: 'Tier 3 (C)', threshold: 50 }
-      ]
-    }
-  }
+  strategyChecklists: DEFAULT_DEMO_CONFIGURATION.strategyChecklists,
 }
 
 export function getMockTrades(): Trade[] {
-  const seedTrades: Array<Partial<Trade> & { [key: string]: any }> = [
+  const seedTrades: Array<Record<string, any>> = [
     // 2026 Trades
     {
       id: 'demo-1',
@@ -729,8 +678,39 @@ export function getMockTrades(): Trade[] {
     }
   ]
 
-  return seedTrades.map((t, idx) => ({
-    createdAt: new Date(t.date || '01/01/2026').toISOString(),
-    ...t
-  })) as Trade[]
+  return seedTrades.map((t, idx) => {
+    const tags: Record<string, string[]> = {}
+    const strategies = normalizeStringArray(t.Strategies)
+    const setups = normalizeStringArray(t.Setups)
+    const emotions = normalizeStringArray(t.emotions)
+    if (strategies.length > 0) tags.Strategies = strategies
+    if (setups.length > 0) tags.Setups = setups
+    if (emotions.length > 0) tags.Emotions = emotions
+
+    return buildCreatedTrade(
+      {
+        id: t.id || `demo-${idx + 1}`,
+        createdAt: t.date || '01/01/2026',
+        date: t.date,
+        pair: t.pair,
+        market: t.market,
+        direction: t.direction,
+        status: t.status,
+        entryPrice: t.entryPrice,
+        exitPrice: t.exitPrice,
+        size: t.size,
+        pnl: t.pnl,
+        mae: t.mae,
+        mfe: t.mfe,
+        checklistScore: t.checklistScore,
+        tier: t.tier,
+        rulesFollowed: t.rulesFollowed,
+        mentalCategory: t.mentalCategory,
+        session: t.session,
+        duringJournal: t.Notes,
+        tags,
+      },
+      t.id || `demo-${idx + 1}`
+    )
+  })
 }
